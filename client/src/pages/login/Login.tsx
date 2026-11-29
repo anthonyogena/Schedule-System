@@ -27,9 +27,24 @@ import SchedulePreview from './components/SchedulePreview';
 const DEMO_PASSWORD = 'TestPass123!';
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
 const DEMO_ACCOUNTS = [
-  { label: 'Demo: Registrar', email: 'registrar.demo@cvsu.edu.ph' },
-  { label: 'Demo: Dept Head', email: 'depthead.cs@cvsu.edu.ph' },
-  { label: 'Demo: Professor', email: 'prof.delacruz@cvsu.edu.ph' },
+  {
+    label: 'Demo: Registrar',
+    email: 'registrar.demo@cvsu.edu.ph',
+    password: DEMO_PASSWORD,
+    title: 'Registrar demo account',
+  },
+  {
+    label: 'Demo: Dept Head (Roberto)',
+    email: 'roberto.mendoza@cvsu.edu.ph',
+    password: 'TestPass123',
+    title: 'Department Head demo account — Roberto Mendoza',
+  },
+  {
+    label: 'Demo: Professor',
+    email: 'prof.delacruz@cvsu.edu.ph',
+    password: DEMO_PASSWORD,
+    title: 'Professor demo account',
+  },
 ] as const;
 
 export default function Login() {
@@ -82,9 +97,9 @@ export default function Login() {
     }
   }
 
-  function fillDemoAccount(demoEmail: string) {
-    setEmail(demoEmail);
-    setPassword(DEMO_PASSWORD);
+  function fillDemoAccount(account: (typeof DEMO_ACCOUNTS)[number]) {
+    setEmail(account.email);
+    setPassword(account.password);
     setError(null);
   }
 
@@ -317,7 +332,8 @@ export default function Login() {
                     type='button'
                     variant='outline'
                     size='sm'
-                    onClick={() => fillDemoAccount(account.email)}
+                    onClick={() => fillDemoAccount(account)}
+                    title={account.title}
                   >
                     {account.label}
                   </Button>
