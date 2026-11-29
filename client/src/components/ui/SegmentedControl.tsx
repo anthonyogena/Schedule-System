@@ -26,7 +26,7 @@ export function SegmentedControl<T extends string>({
       role='group'
       aria-label={label}
       className={cn(
-        'flex gap-1 overflow-x-auto rounded-control border border-border bg-surface-secondary p-1',
+        'flex snap-x snap-mandatory gap-1 overflow-x-auto scroll-smooth rounded-control border border-border bg-surface-secondary p-1',
         className
       )}
     >
@@ -40,7 +40,7 @@ export function SegmentedControl<T extends string>({
             aria-pressed={active}
             onClick={() => onChange(option.value)}
             className={cn(
-              'inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3 text-body-sm font-medium transition-colors max-sm:min-h-11',
+              'inline-flex min-h-9 shrink-0 snap-start items-center justify-center gap-1.5 rounded-[8px] px-3 text-body-sm font-medium transition-colors max-sm:min-h-11',
               active
                 ? 'bg-surface text-text-primary shadow-card'
                 : 'text-text-secondary hover:text-text-primary'

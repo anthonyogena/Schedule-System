@@ -1,16 +1,19 @@
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema_view, extend_schema
-from rest_framework import status, viewsets
+from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.generics import ListCreateAPIView, RetrieveUpdateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core.permissions import IsRegistrarOrReadOnly
+from core.permissions import IsRegistrar, IsRegistrarOrReadOnly
 
 from .models import Department, ProfessorSubject, Room, Section, SectionSubject, Subject
 from .serializers import (
+    AcademicTermSerializer,
     DepartmentSerializer,
     ProfessorSubjectSerializer,
     RoomSerializer,
@@ -20,6 +23,20 @@ from .serializers import (
 )
 from timetable.models import AcademicTerm
 from users.models import Professors
+
+
+def _include_inactive(request):
+    """Master Data passes include_inactive=1 to reveal soft-deactivated rows.
+
+    Registrar-only: regular users must never enumerate deactivated records.
+    """
+    if not (request.user and request.user.is_authenticated and request.user.is_staff):
+        return False
+    return str(request.query_params.get("include_inactive", "")).lower() in {
+        "1",
+        "true",
+        "yes",
+    }
 
 
 @extend_schema_view(
@@ -36,7 +53,9 @@ class SubjectViewSet(viewsets.ModelViewSet):
     permission_classes = [IsRegistrarOrReadOnly]
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        qs = Subject.objects.all()
+        if not _include_inactive(self.request):
+            qs = qs.filter(is_active=True)
         # Subject has no department FK; "department" scopes to subjects that at
         # least one professor of that department is qualified to teach.
         department = self.request.query_params.get("department")
@@ -52,6 +71,8 @@ class SubjectViewSet(viewsets.ModelViewSet):
                 # selectable subjects for its first assignment.
                 if not qs.exists():
                     qs = super().get_queryset()
+                    if not _include_inactive(self.request):
+                        qs = qs.filter(is_active=True)
         return qs
 
 
@@ -69,6 +90,8 @@ class SectionViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = Section.objects.all()
+        if not _include_inactive(self.request):
+            qs = qs.filter(is_active=True)
         term = self.request.query_params.get("term")
         if term:
             try:
@@ -237,29 +260,51 @@ class SectionSubjectViewSet(viewsets.ModelViewSet):
                 pass
         if term:
             try:
-                qs = qs.filter(section__term_id=int(term))
+                term_id = int(term)
             except (TypeError, ValueError):
-                pass
+                term_id = None
+            if term_id is not None:
+                qs = qs.filter(
+                    Q(term_id=term_id) | Q(term__isnull=True)
+                )
         return qs
 
 
-class AcademicTermsView(APIView):
-    """List academic terms for dropdowns / lookups."""
-    permission_classes = [IsAuthenticated]
+class AcademicTermsView(ListCreateAPIView):
+    """List academic terms; registrars can add terms."""
 
-    def get(self, request):
-        terms = AcademicTerm.objects.all().order_by("-year", "-semester")
-        data = [
-            {
-                "id": t.id,
-                "name": t.name,
-                "school_year": f"{t.year}-{t.year + 1}",
-                "term_type": t.get_semester_display(),
-                "start_date": t.start_date,
-                "end_date": t.end_date,
-                "is_active": t.is_active,
-                "created_at": None,
-            }
-            for t in terms
-        ]
-        return Response(data)
+    serializer_class = AcademicTermSerializer
+    # The frontend consumes a bare list (dropdowns); keep the pre-existing
+    # contract instead of inheriting the project-wide pagination.
+    pagination_class = None
+
+    def get_queryset(self):
+        return AcademicTerm.objects.all().order_by("-year", "-semester")
+
+    def get_permissions(self):
+        if self.request.method in permissions.SAFE_METHODS:
+            return [IsAuthenticated()]
+        return [IsRegistrar()]
+
+
+class AcademicTermDetailView(RetrieveUpdateAPIView):
+    """Read or update a term. Terms are archived, never deleted."""
+
+    serializer_class = AcademicTermSerializer
+    queryset = AcademicTerm.objects.all()
+
+    def get_permissions(self):
+        if self.request.method in permissions.SAFE_METHODS:
+            return [IsAuthenticated()]
+        return [IsRegistrar()]
+
+
+class AcademicTermActivateView(APIView):
+    """Atomically make this the only active term."""
+
+    permission_classes = [IsRegistrar]
+
+    def post(self, request, pk):
+        term = get_object_or_404(AcademicTerm, pk=pk)
+        term.activate()
+        return Response(AcademicTermSerializer(term).data)

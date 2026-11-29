@@ -6,7 +6,8 @@ import {
   Plus,
   Send,
 } from 'lucide-react';
-import { useProfessorPreferences } from '../../hooks/Professor.hooks';
+import { useProfessorPreferences, useSubmitProfessorPreference } from '../../hooks/Professor.hooks';
+import { useToast } from '../../hooks/useToast';
 import ProfessorAvailabilityGrid from './components/ProfessorAvailabilityGrid';
 import ProfessorCoursePreferenceForm from './components/ProfessorCoursePreferenceForm';
 import {
@@ -24,12 +25,37 @@ type Tab = 'availability' | 'preferences' | 'submission';
 export default function ProfessorPreferenceDashboard() {
   const [activeTab, setActiveTab] = useState<Tab>('availability');
   const { data: preferences, isLoading, refetch } = useProfessorPreferences({ enabled: true });
+  const submitMutation = useSubmitProfessorPreference();
+  const toast = useToast();
 
   const totalCount = preferences?.length ?? 0;
   const draftCount = preferences?.filter((p) => p.status === 'draft').length ?? 0;
   const submittedCount = preferences?.filter((p) => p.status === 'submitted').length ?? 0;
   const publishedCount = preferences?.filter((p) => p.status === 'published').length ?? 0;
   const rejectedCount = preferences?.filter((p) => p.status === 'rejected').length ?? 0;
+  const drafts = preferences?.filter((p) => p.status === 'draft') ?? [];
+
+  const handleSubmitAll = async () => {
+    if (drafts.length === 0) return;
+    try {
+      await Promise.all(
+        drafts.map((pref) => submitMutation.mutateAsync(pref.id))
+      );
+      toast.addToast({
+        type: 'success',
+        title: 'Preferences submitted',
+        description: 'Your department head can now review them.',
+      });
+      await refetch();
+    } catch (error) {
+      toast.addToast({
+        type: 'error',
+        title: 'Could not submit preferences',
+        description:
+          error instanceof Error ? error.message : 'Please try again.',
+      });
+    }
+  };
 
   const tabs: SegmentedOption<Tab>[] = [
     { value: 'availability', label: 'Availability' },
@@ -174,6 +200,32 @@ export default function ProfessorPreferenceDashboard() {
                   submission or review.
                 </Alert>
               )}
+
+              {draftCount === 0 && submittedCount > 0 && (
+                <Alert tone='success' title='Submission complete'>
+                  All preferences have been submitted for Department Head review.
+                </Alert>
+              )}
+
+              <div className='flex flex-wrap items-center gap-2'>
+                <Button
+                  onClick={handleSubmitAll}
+                  disabled={draftCount === 0 || submitMutation.isPending}
+                  loading={submitMutation.isPending}
+                  icon={<Send size={16} aria-hidden='true' />}
+                >
+                  {draftCount === 0
+                    ? 'All preferences submitted'
+                    : `Submit ${draftCount} pending preference${
+                        draftCount === 1 ? '' : 's'
+                      }`}
+                </Button>
+                {draftCount === 0 && (
+                  <span className='text-caption text-text-tertiary'>
+                    New preferences are created as drafts until you submit them.
+                  </span>
+                )}
+              </div>
             </>
           )}
         </div>

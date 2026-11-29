@@ -1,6 +1,7 @@
 // pages/registrar/RegistrarTimetablePage.tsx
 // Standalone timetable view for the registrar: view, add, edit, delete, clear schedules.
 import { useId, useState } from 'react';
+import { useIsMutating } from '@tanstack/react-query';
 import {
   CalendarDays,
   Download,
@@ -16,6 +17,7 @@ import {
   useCourses,
   useSections,
   useRooms,
+  useDepartments,
 } from '../../hooks/Schedule.hooks';
 import {
   useDeleteScheduledClass,
@@ -104,7 +106,6 @@ function calculateEndTime(startTime: string, durationSlots: number) {
 export default function RegistrarTimetablePage() {
   const editFormId = useId();
 
-  const { data: schedules, isLoading } = useSchedules();
   const { data: teachersData } = useTeachers();
   const { data: coursesData } = useCourses();
   const { data: sectionsData } = useSections();
@@ -133,6 +134,19 @@ export default function RegistrarTimetablePage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [dayFilter, setDayFilter] = useState<DayFilter>('all');
+  const [departmentFilter, setDepartmentFilter] = useState<number | null>(null);
+
+  const { data: departmentsData } = useDepartments();
+  const departments = departmentsData ?? [];
+  const generationInFlight =
+    useIsMutating({ mutationKey: ['generate-schedule'] }) > 0;
+  const { data: schedules, isLoading } = useSchedules({
+    departmentId: departmentFilter,
+    poll: generationInFlight,
+  });
+  const { data: campusSchedules } = useSchedules({
+    poll: generationInFlight,
+  });
 
   const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -142,7 +156,8 @@ export default function RegistrarTimetablePage() {
   const [pendingDelete, setPendingDelete] = useState<Schedule | null>(null);
 
   const scheduleList = schedules ?? [];
-  const totalClasses = scheduleList.length;
+  const campusScheduleList = campusSchedules ?? [];
+  const totalClasses = campusScheduleList.length;
   const runId = scheduleList[0]?.run ?? null;
 
   const normalizedSearch = search.trim().toLowerCase();
@@ -328,6 +343,7 @@ export default function RegistrarTimetablePage() {
   const clearFilters = () => {
     setSearch('');
     setDayFilter('all');
+    setDepartmentFilter(null);
   };
 
   if (isLoading) {
@@ -398,33 +414,36 @@ export default function RegistrarTimetablePage() {
         </Alert>
       )}
 
-      {totalClasses === 0 ? (
-        <EmptyState
-          icon={CalendarDays}
-          title='No scheduled classes yet'
-          description='Generate a schedule on the Schedule Management page to populate the timetable.'
-          action={
-            <LinkButton
-              to='/registrar/schedule-management'
-              icon={<Sparkles size={16} aria-hidden='true' />}
-            >
-              Generate a schedule
-            </LinkButton>
-          }
-        />
-      ) : (
-        <>
-          <div className='space-y-3 rounded-card border border-border bg-surface p-3 sm:p-4'>
+      <div className='space-y-3 rounded-card border border-border bg-surface p-3 sm:p-4'>
             <div className='flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between'>
-              <TextField
-                id='timetable-search'
-                label='Filter by professor'
-                type='search'
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder='Search professor…'
-                containerClassName='w-full sm:max-w-xs'
-              />
+              <div className='flex flex-col gap-3 sm:flex-row sm:items-end'>
+                <TextField
+                  id='timetable-search'
+                  label='Filter by professor'
+                  type='search'
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder='Search professor…'
+                  containerClassName='w-full sm:max-w-xs'
+                />
+                <SelectField
+                  id='timetable-department'
+                  label='Department'
+                  value={departmentFilter === null ? '' : String(departmentFilter)}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setDepartmentFilter(value === '' ? null : Number(value));
+                  }}
+                  containerClassName='w-full sm:max-w-xs'
+                >
+                  <option value=''>All Departments</option>
+                  {departments.map((department) => (
+                    <option key={department.id} value={String(department.id)}>
+                      {department.name}
+                    </option>
+                  ))}
+                </SelectField>
+              </div>
               <p className='text-body-sm text-text-secondary'>
                 Showing {filteredSchedules.length} of {totalClasses} classes
               </p>
@@ -437,11 +456,25 @@ export default function RegistrarTimetablePage() {
             />
           </div>
 
-          {filteredSchedules.length === 0 ? (
+          {campusScheduleList.length === 0 ? (
+            <EmptyState
+              icon={CalendarDays}
+              title='No scheduled classes yet'
+              description='Generate a schedule on the Schedule Management page to populate the timetable.'
+              action={
+                <LinkButton
+                  to='/registrar/schedule-management'
+                  icon={<Sparkles size={16} aria-hidden='true' />}
+                >
+                  Generate a schedule
+                </LinkButton>
+              }
+            />
+          ) : filteredSchedules.length === 0 ? (
             <EmptyState
               icon={CalendarDays}
               title='No classes match your filters'
-              description='Try a different professor name or day.'
+              description='Try a different professor, department, or day.'
               action={
                 <Button variant='secondary' onClick={clearFilters}>
                   Clear filters
@@ -652,8 +685,6 @@ export default function RegistrarTimetablePage() {
               </div>
             </>
           )}
-        </>
-      )}
 
       <Modal
         open={exportOpen}

@@ -22,6 +22,36 @@ CSV_CONTENT_TYPE = "text/csv"
 ZIP_CONTENT_TYPE = "application/zip"
 
 
+def _resolve_academic_term(raw, default_to_active=True):
+    """Return (term, error).
+
+    Blank falls back to the active term for previews; commits pass
+    ``default_to_active=False`` so the preview token's cached term wins.
+    """
+    from timetable.models import AcademicTerm
+
+    if raw in (None, ""):
+        if not default_to_active:
+            return None, None
+        return AcademicTerm.objects.filter(is_active=True).first(), None
+    try:
+        term_id = int(raw)
+    except (TypeError, ValueError):
+        return None, f"academic_term_id '{raw}' must be an integer."
+    term = AcademicTerm.objects.filter(pk=term_id).first()
+    if term is None:
+        return None, f"Academic term {term_id} not found."
+    return term, None
+
+
+def _parse_bool(value, default=False):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
 class ScheduleExportView(APIView):
     permission_classes = [IsRegistrar]
 
@@ -107,7 +137,8 @@ class ImportPreviewView(APIView):
             "multipart/form-data": {
                 "type": "object",
                 "properties": {
-                    "file": {"type": "string", "format": "binary"}
+                    "file": {"type": "string", "format": "binary"},
+                    "academic_term_id": {"type": "integer"},
                 },
                 "required": ["file"]
             }
@@ -122,6 +153,14 @@ class ImportPreviewView(APIView):
         if not file:
             return Response({"detail": "No file provided"}, status=status.HTTP_400_BAD_REQUEST)
 
+        term, term_error = _resolve_academic_term(
+            request.data.get("academic_term_id")
+        )
+        if term_error:
+            return Response(
+                {"detail": term_error}, status=status.HTTP_400_BAD_REQUEST
+            )
+
         try:
             parsed = processor.parse_file(file)
         except ValueError as e:
@@ -130,12 +169,14 @@ class ImportPreviewView(APIView):
             return Response({"detail": f"Failed to parse file: {e}"}, status=status.HTTP_400_BAD_REQUEST)
 
         result = processor.validate_all(
-            parsed, filename=getattr(file, "name", "")
+            parsed, filename=getattr(file, "name", ""), term=term
         )
 
         response_data = {
             "valid": result.valid,
             "preview_token": result.preview_token,
+            "term_name": str(term) if term else "",
+            "academic_term_id": term.id if term else None,
             "summary": result.summary,
             "details": result.details,
             "preview_items": result.preview_items,
@@ -164,6 +205,8 @@ class ImportCommitView(APIView):
                         "type": "array",
                         "items": {"type": "string"},
                     },
+                    "academic_term_id": {"type": "integer"},
+                    "auto_assign": {"type": "boolean"},
                 },
                 "required": ["preview_token"]
             }
@@ -182,13 +225,30 @@ class ImportCommitView(APIView):
         if selected_keys is not None and not isinstance(selected_keys, list):
             return Response({"detail": "selected_keys must be a list"}, status=status.HTTP_400_BAD_REQUEST)
 
-        result = processor.commit(preview_token, selected_keys, submitted_by=request.user)
+        term, term_error = _resolve_academic_term(
+            request.data.get("academic_term_id"), default_to_active=False
+        )
+        if term_error:
+            return Response(
+                {"detail": term_error}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        auto_assign = _parse_bool(request.data.get("auto_assign", False))
+        result = processor.commit(
+            preview_token,
+            selected_keys,
+            submitted_by=request.user,
+            term=term,
+            auto_assign=auto_assign,
+        )
 
         if result.committed:
             return Response({
                 "committed": True,
                 "summary": result.summary,
                 "batch_id": result.batch_id,
+                "term_name": result.term_name,
+                "auto_assign_summary": result.auto_assign_summary,
             }, status=status.HTTP_200_OK)
         return Response({
             "committed": False,

@@ -5,6 +5,7 @@ import type {
   ScheduleCreatePayload,
 } from '../types/Types';
 import { scheduleService } from '../services/Schedule.service';
+import { invalidateScheduleData } from './Schedule.hooks';
 
 export function useTeachers(opts?: { enabled?: boolean }) {
   return useQuery({
@@ -71,28 +72,15 @@ export function useCreateAssignment() {
   });
 }
 
-export function useImportPreview() {
-  return useMutation({
-    mutationFn: (file: File) => scheduleService.importPreview(file),
-  });
-}
-
 export function useGenerateSchedule() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    mutationKey: ['generate-schedule'],
     mutationFn: (payload: GenerateSchedulePayload) =>
       scheduleService.generateSchedule(payload),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['registrar-all-schedules'] });
-      queryClient.invalidateQueries({ queryKey: ['registrar-all-assignments'] });
+    onSettled: () => {
+      invalidateScheduleData(queryClient);
     },
-  });
-}
-
-export function useImportCommit() {
-  return useMutation({
-    mutationFn: (previewToken: string) =>
-      scheduleService.importCommit(previewToken),
   });
 }
