@@ -97,7 +97,9 @@ def _get_section_requirements(term: AcademicTerm) -> List[Dict[str, Any]]:
     
     requirements = []
     section_subjects = SectionSubject.objects.filter(
-        section__term=term
+        section__term=term,
+        section__is_active=True,
+        subject__is_active=True,
     ).select_related('section', 'subject')
     
     for ss in section_subjects:

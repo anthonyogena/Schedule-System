@@ -72,19 +72,6 @@ export function useCreateAssignment() {
   });
 }
 
-export function useImportPreview() {
-  return useMutation({
-    mutationFn: (file: File) => scheduleService.importPreview(file),
-  });
-}
-
-export function useImportCommit() {
-  return useMutation({
-    mutationFn: (previewToken: string) =>
-      scheduleService.importCommit(previewToken),
-  });
-}
-
 export function useGenerateSchedule() {
   const queryClient = useQueryClient();
 

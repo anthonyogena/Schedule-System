@@ -16,6 +16,7 @@ import {
   useCourses,
   useSections,
   useRooms,
+  useDepartments,
 } from '../../hooks/Schedule.hooks';
 import {
   useDeleteScheduledClass,
@@ -104,7 +105,6 @@ function calculateEndTime(startTime: string, durationSlots: number) {
 export default function RegistrarTimetablePage() {
   const editFormId = useId();
 
-  const { data: schedules, isLoading } = useSchedules();
   const { data: teachersData } = useTeachers();
   const { data: coursesData } = useCourses();
   const { data: sectionsData } = useSections();
@@ -133,6 +133,13 @@ export default function RegistrarTimetablePage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [dayFilter, setDayFilter] = useState<DayFilter>('all');
+  const [departmentFilter, setDepartmentFilter] = useState<number | null>(null);
+
+  const { data: departmentsData } = useDepartments();
+  const departments = departmentsData ?? [];
+  const { data: schedules, isLoading } = useSchedules({
+    departmentId: departmentFilter,
+  });
 
   const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -328,6 +335,7 @@ export default function RegistrarTimetablePage() {
   const clearFilters = () => {
     setSearch('');
     setDayFilter('all');
+    setDepartmentFilter(null);
   };
 
   if (isLoading) {
@@ -416,15 +424,34 @@ export default function RegistrarTimetablePage() {
         <>
           <div className='space-y-3 rounded-card border border-border bg-surface p-3 sm:p-4'>
             <div className='flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between'>
-              <TextField
-                id='timetable-search'
-                label='Filter by professor'
-                type='search'
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder='Search professor…'
-                containerClassName='w-full sm:max-w-xs'
-              />
+              <div className='flex flex-col gap-3 sm:flex-row sm:items-end'>
+                <TextField
+                  id='timetable-search'
+                  label='Filter by professor'
+                  type='search'
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder='Search professor…'
+                  containerClassName='w-full sm:max-w-xs'
+                />
+                <SelectField
+                  id='timetable-department'
+                  label='Department'
+                  value={departmentFilter === null ? '' : String(departmentFilter)}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setDepartmentFilter(value === '' ? null : Number(value));
+                  }}
+                  containerClassName='w-full sm:max-w-xs'
+                >
+                  <option value=''>All Departments</option>
+                  {departments.map((department) => (
+                    <option key={department.id} value={String(department.id)}>
+                      {department.name}
+                    </option>
+                  ))}
+                </SelectField>
+              </div>
               <p className='text-body-sm text-text-secondary'>
                 Showing {filteredSchedules.length} of {totalClasses} classes
               </p>

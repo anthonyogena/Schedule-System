@@ -324,12 +324,14 @@ class ProfessorsViewSet(viewsets.ModelViewSet):
             # active-term filter below is skipped when this param is used.
             qs = qs.filter(department_id=department_id)
         term_id = params.get("term")
+        include_all = str(params.get("all", "")).lower() in {"1", "true", "yes"}
+        include_all = include_all and self.request.user.is_staff
         if term_id:
             try:
                 qs = qs.filter(assignments__term_id=int(term_id)).distinct()
             except (TypeError, ValueError):
                 pass
-        elif not department_id:
+        elif not department_id and not include_all:
             from timetable.models import AcademicTerm
             active_term = AcademicTerm.objects.filter(is_active=True).first()
             if active_term is not None:

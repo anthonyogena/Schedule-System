@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta
 
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
 
 from catalog.models import Room, Section, Subject
 from users.models import Professors
@@ -33,6 +33,7 @@ class AcademicTerm(models.Model):
     SEMESTER_CHOICES = [
         (1, "First Semester"),
         (2, "Second Semester"),
+        (3, "Summer"),
     ]
     year = models.PositiveSmallIntegerField()
     semester = models.PositiveSmallIntegerField(choices=SEMESTER_CHOICES)
@@ -43,6 +44,11 @@ class AcademicTerm(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["year", "semester"], name="unique_term"),
+            models.UniqueConstraint(
+                fields=["is_active"],
+                condition=models.Q(is_active=True),
+                name="unique_active_academic_term",
+            ),
         ]
         ordering = ["-year", "-semester"]
 
@@ -56,6 +62,17 @@ class AcademicTerm(models.Model):
     @property
     def name(self):
         return f"{self.get_semester_display()} {self.year}"
+
+    @transaction.atomic
+    def activate(self):
+        """Make this the only active term, keeping older terms as archives."""
+        type(self).objects.exclude(pk=self.pk).filter(is_active=True).update(
+            is_active=False
+        )
+        if not self.is_active:
+            self.is_active = True
+            self.save(update_fields=["is_active"])
+        return self
 
 
 class Assignment(models.Model):

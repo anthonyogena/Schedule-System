@@ -13,6 +13,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
+from django.utils import timezone
 
 # Shared normalization so preview and commit agree on what counts as a
 # (possibly blank) email. users.services is import-safe here: it only touches
@@ -56,7 +57,7 @@ REQUIRED_COLUMNS = {
 OPTIONAL_COLUMNS = {
     "Departments": [],
     "Rooms": ["department_name", "department_id"],
-    "Subjects": ["units"],
+    "Subjects": ["units", "semester"],
     "Sections": ["program"],
     "Professors": [
         "email",
@@ -154,6 +155,7 @@ TEMPLATE_COLUMN_GUIDE = {
         ("code", "Required", "Unique subject code (max 20 characters). Sample: CS 201."),
         ("title", "Required", "Subject title (max 200 characters)."),
         ("units", "Optional", "Positive integer; defaults to 3."),
+        ("semester", "Optional", "Semester offered: 1, 2, or 3 (Summer). Leave blank when the subject is offered in any semester."),
     ],
     "Sections": [
         ("id", "Optional", "Integer primary key. Leave blank to create; type an existing id to update. An id that does not exist in the database is rejected for that row."),
@@ -195,6 +197,7 @@ TEMPLATE_GENERAL_NOTES = [
     "Capacity, headcount, units, max_hours, max_consecutive, order, and duration_slots must be positive integers.",
     "Rooms have no room-type column. Use descriptive names such as 'CS Lecture Room 1' or 'CS Computer Laboratory 1'.",
     "Sections 'program' is optional (max 20 characters): leave it blank to derive it from the section name (e.g., 'BSCS 3-A' becomes BSCS).",
+    "Subjects 'semester' is optional: 1, 2, or 3 (Summer). Leave it blank when the subject is offered in any semester.",
     "Professors are matched by email (case-insensitive): a new email creates the login account and profile; an existing email updates that professor. Passwords are never set or reset by an import.",
     "The 'department_name' columns (Rooms and Professors) are now the preferred way to link a department; the optional legacy 'department_id' column still works.",
     "ProfessorPreferences is optional: list one preferred subject per row. An active academic term is required when it has rows.",
@@ -228,6 +231,8 @@ class CommitResult:
     summary: dict = field(default_factory=lambda: {"creates": 0, "updates": 0})
     errors: list = field(default_factory=list)
     batch_id: int | None = None
+    auto_assign_summary: dict | None = None
+    term_name: str = ""
 
 
 def parse_time(value: Any) -> time | None:
@@ -284,6 +289,27 @@ def parse_int(value: Any) -> int | None:
     if isinstance(value, float):
         return int(value)
     return None
+
+
+_SEMESTER_ALIASES = {
+    "1": 1,
+    "1st": 1,
+    "first": 1,
+    "2": 2,
+    "2nd": 2,
+    "second": 2,
+    "3": 3,
+    "3rd": 3,
+    "third": 3,
+    "summer": 3,
+}
+
+
+def parse_semester(value: Any) -> int | None:
+    """Parse 1/2/3 or 1st/2nd/Summer. None means 'any semester'."""
+    if value is None or str(value).strip() == "":
+        return None
+    return _SEMESTER_ALIASES.get(str(value).strip().lower())
 
 
 def parse_bool(value: Any) -> bool | None:
@@ -534,8 +560,15 @@ class ImportProcessor:
         return result
 
     def validate_all(
-        self, parsed_data: dict[str, list[dict]], filename: str = ""
+        self,
+        parsed_data: dict[str, list[dict]],
+        filename: str = "",
+        term=None,
     ) -> ImportResult:
+        from timetable.models import AcademicTerm
+
+        if term is None:
+            term = AcademicTerm.objects.filter(is_active=True).first()
         # Rows the parser could not read surface as structured row errors;
         # the remaining rows keep flowing through normal validation.
         parse_errors = parsed_data.pop("_parse_errors", [])
@@ -557,8 +590,8 @@ class ImportProcessor:
         # Validate rows even when some sibling rows failed parsing, so the
         # valid rows stay previewable and partially committable.
         self._validate_rows(parsed_data, result)
-        self._validate_cross_model(parsed_data, result)
-        self._compute_summary(parsed_data, result)
+        self._validate_cross_model(parsed_data, result, term=term)
+        self._compute_summary(parsed_data, result, term=term)
         # Cache the non-error row keys alongside the parsed rows: commit must
         # always exclude preview-errored rows, including selected_keys=None.
         error_keys = sorted(
@@ -566,7 +599,12 @@ class ImportProcessor:
         )
         cache.set(
             f"import_preview_{result.preview_token}",
-            {"rows": parsed_data, "error_keys": error_keys, "filename": filename},
+            {
+                "rows": parsed_data,
+                "error_keys": error_keys,
+                "filename": filename,
+                "term_id": getattr(term, "id", None),
+            },
             self.PREVIEW_TTL,
         )
         return result
@@ -678,6 +716,21 @@ class ImportProcessor:
                             elif ival <= 0:
                                 result.valid = False
                                 result.errors.append(ImportError(sheet_name, row_num, col, "Units must be positive integer"))
+                    elif sheet_name == "Subjects" and col == "semester":
+                        if (
+                            val is not None
+                            and str(val).strip() != ""
+                            and parse_semester(val) is None
+                        ):
+                            result.valid = False
+                            result.errors.append(
+                                ImportError(
+                                    sheet_name,
+                                    row_num,
+                                    col,
+                                    f"Invalid semester '{val}'. Use 1, 2, or Summer.",
+                                )
+                            )
                     elif sheet_name == "Sections" and col == "headcount":
                         ival = parse_int(val)
                         if ival is None or ival <= 0:
@@ -826,9 +879,12 @@ class ImportProcessor:
                 )
             )
 
-    def _validate_cross_model(self, parsed_data: dict, result: ImportResult):
+    def _validate_cross_model(self, parsed_data: dict, result: ImportResult, term=None):
         from catalog.models import Department, Subject
         from timetable.models import AcademicTerm
+
+        if term is None:
+            term = AcademicTerm.objects.filter(is_active=True).first()
 
         # department_id must reference a department that already exists in
         # the database. department_name also matches Departments rows created
@@ -1051,7 +1107,7 @@ class ImportProcessor:
                 code.casefold()
                 for code in Subject.objects.values_list("code", flat=True)
             }
-            has_active_term = AcademicTerm.objects.filter(is_active=True).exists()
+            has_active_term = term is not None
             seen_pairs = {}
             for row in pref_rows:
                 row_num = row.get("_row_num", 0)
@@ -1177,10 +1233,13 @@ class ImportProcessor:
                 result.valid = False
                 result.errors.append(ImportError("Assignments", row.get("_row_num", 0), "meetings", "Assignment must have at least one synchronous (sync or lab) meeting"))
 
-    def _compute_summary(self, parsed_data: dict, result: ImportResult):
+    def _compute_summary(self, parsed_data: dict, result: ImportResult, term=None):
         from catalog.models import Department, Room, Subject, Section
         from users.models import Professors
-        from timetable.models import Assignment, MeetingSlot, AvailabilityWindow, BusyBlock
+        from timetable.models import AcademicTerm, Assignment, MeetingSlot, AvailabilityWindow, BusyBlock
+
+        if term is None:
+            term = AcademicTerm.objects.filter(is_active=True).first()
         from django.contrib.auth import get_user_model
 
         User = get_user_model()
@@ -1206,7 +1265,7 @@ class ImportProcessor:
         display_fields = {
             "Departments": ["name"],
             "Rooms": ["name", "capacity", "department_name", "department_id"],
-            "Subjects": ["code", "title", "units"],
+            "Subjects": ["code", "title", "units", "semester"],
             "Sections": ["name", "headcount", "program", "year_level", "term_id"],
             "Professors": ["email", "first_name", "last_name", "department_name", "department_id", "max_hours"],
             "ProfessorPreferences": ["professor_email", "subject_code", "priority", "days", "start_time", "end_time", "mode"],
@@ -1331,10 +1390,9 @@ class ImportProcessor:
 
         pref_rows = parsed_data.get("ProfessorPreferences", [])
         if pref_rows:
-            from timetable.models import AcademicTerm
             from users.models import ProfessorPreference
 
-            active_term = AcademicTerm.objects.filter(is_active=True).first()
+            active_term = term
             creates = 0
             updates = 0
             items = []
@@ -1507,6 +1565,8 @@ class ImportProcessor:
         preview_token: str,
         selected_keys: list[str] | None = None,
         submitted_by=None,
+        term=None,
+        auto_assign: bool = False,
     ) -> CommitResult:
         cached = cache.get(f"import_preview_{preview_token}")
         if not cached:
@@ -1515,10 +1575,12 @@ class ImportProcessor:
         # New cache shape: {"rows": ..., "error_keys": [...], "filename": ...}.
         # Tolerate the old bare-dict shape defensively (e.g. tokens cached
         # before deploy).
+        cached_term_id = None
         if isinstance(cached, dict) and "rows" in cached:
             parsed_data = cached.get("rows") or {}
             error_keys = set(cached.get("error_keys") or [])
             filename = cached.get("filename") or ""
+            cached_term_id = cached.get("term_id")
         else:
             parsed_data = cached
             error_keys = set()
@@ -1563,6 +1625,17 @@ class ImportProcessor:
 
             User = get_user_model()
             manifest = {"created": [], "updated": []}
+
+            resolved_term = term
+            if resolved_term is None and cached_term_id:
+                resolved_term = AcademicTerm.objects.filter(
+                    pk=cached_term_id
+                ).first()
+            if resolved_term is None:
+                resolved_term = AcademicTerm.objects.filter(
+                    is_active=True
+                ).first()
+            result.term_name = str(resolved_term) if resolved_term else ""
 
             with transaction.atomic():
                 # Departments. A blank id that matches an existing name
@@ -1626,14 +1699,18 @@ class ImportProcessor:
 
                 # Subjects
                 for row in parsed_data.get("Subjects", []):
+                    subject_defaults = {
+                        "code": row["code"],
+                        "title": row["title"],
+                        "units": parse_int(row.get("units")) or 3,
+                    }
+                    semester = parse_semester(row.get("semester"))
+                    if semester is not None:
+                        subject_defaults["semester"] = semester
                     obj, created = self._upsert(
                         manifest,
                         Subject,
-                        {
-                            "code": row["code"],
-                            "title": row["title"],
-                            "units": parse_int(row.get("units")) or 3,
-                        },
+                        subject_defaults,
                         pk=row.get("id"),
                     )
                     if created:
@@ -1741,11 +1818,11 @@ class ImportProcessor:
                 if pref_rows:
                     from django.db.models import Max
 
-                    active_term = AcademicTerm.objects.filter(is_active=True).first()
+                    active_term = resolved_term
                     if active_term is None:
                         raise ValueError(
-                            "No active AcademicTerm found. Mark a term active "
-                            "before importing preferences."
+                            "No academic term selected. Choose a term before "
+                            "importing preferences."
                         )
                     next_priority = {}
                     submissions = {}
@@ -1782,7 +1859,14 @@ class ImportProcessor:
                             next_priority[prof.pk], priority + 1
                         )
 
-                        defaults = {"priority": priority}
+                        defaults = {
+                            "priority": priority,
+                            # Imported preferences are registrar-authored, so
+                            # they enter the review flow as submitted rather
+                            # than an unsubmitted professor draft.
+                            "status": "submitted",
+                            "submitted_at": timezone.now(),
+                        }
                         meetings = build_preference_meetings(row)
                         if meetings is not None:
                             defaults["meetings"] = meetings
@@ -1933,6 +2017,19 @@ class ImportProcessor:
                         result.summary["creates"] += 1
                     else:
                         result.summary["updates"] += 1
+
+                if auto_assign:
+                    if resolved_term is None:
+                        raise ValueError(
+                            "No academic term selected for auto-assignment."
+                        )
+                    from timetable.services.auto_assign import (
+                        auto_assign_professors,
+                    )
+
+                    result.auto_assign_summary = auto_assign_professors(
+                        resolved_term
+                    )
 
                 from .models import ImportBatch
 

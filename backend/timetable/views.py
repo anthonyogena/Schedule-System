@@ -7,8 +7,10 @@ from drf_spectacular.utils import (
     inline_serializer,
 )
 from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers, status
+from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.generics import ListAPIView, RetrieveAPIView
 from rest_framework.permissions import IsAuthenticated
@@ -16,9 +18,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework import viewsets
 
-from catalog.models import Room, Section, Subject, program_from_name
+from catalog.models import Department, Room, Section, Subject, program_from_name
 from core.permissions import IsOwnerOrRegistrar, IsRegistrar, IsRegistrarOrReadOnly, IsProfessor, IsPublicReadOnly
 from users.models import Professors
+from users.permissions import IsDepartmentHead
 from rest_framework.permissions import IsAuthenticated
 
 from .engines import ALGORITHMS, run
@@ -27,7 +30,7 @@ from .models import (
     ConflictResolution, GlobalSettings, MeetingSlot, ScheduledClass, ScheduleRun
 )
 from .scenario_builder import build_scenario, build_scenario_from_published_preferences
-from .services.auto_assign import auto_assign_professors
+from .services.auto_assign import auto_assign_professors, programs_for_department
 from .services.feasibility import check_feasibility
 from .analytics.conflicts import audit_conflicts
 from .serializers import (
@@ -41,6 +44,28 @@ from .serializers import (
     ScheduledClassSerializer,
     ScheduleRunSerializer,
 )
+
+
+def _filter_classes_by_department(queryset, raw_department_id):
+    """Scope scheduled classes to a department (prof or section program)."""
+    if raw_department_id in (None, ""):
+        return queryset
+    try:
+        department_id = int(raw_department_id)
+    except (TypeError, ValueError):
+        raise ValidationError(
+            {"detail": "'department_id' must be an integer."}
+        )
+    department = Department.objects.filter(pk=department_id).first()
+    if department is None:
+        raise ValidationError(
+            {"detail": f"Department {department_id} not found."}
+        )
+    programs = programs_for_department(department.name)
+    return queryset.filter(
+        Q(assignment__prof__department_id=department.id)
+        | Q(assignment__section__program__in=programs)
+    )
 
 
 @extend_schema_view(
@@ -73,7 +98,84 @@ class AssignmentViewSet(viewsets.ModelViewSet):
             active_term = AcademicTerm.objects.filter(is_active=True).first()
             if active_term is not None:
                 qs = qs.filter(term=active_term)
+        department_id = self.request.query_params.get("department_id")
+        if not self.request.user.is_staff:
+            # A department head only ever sees their own department's loads,
+            # even if they pass a foreign department_id.
+            headed = Department.objects.filter(head=self.request.user).first()
+            if headed is not None:
+                qs = qs.filter(prof__department_id=headed.id)
+            elif department_id:
+                try:
+                    qs = qs.filter(prof__department_id=int(department_id))
+                except (TypeError, ValueError):
+                    raise ValidationError(
+                        {"detail": "'department_id' must be an integer."}
+                    )
+        elif department_id:
+            try:
+                qs = qs.filter(prof__department_id=int(department_id))
+            except (TypeError, ValueError):
+                raise ValidationError(
+                    {"detail": "'department_id' must be an integer."}
+                )
         return qs
+
+    @action(
+        detail=True,
+        methods=["patch"],
+        url_path="modality",
+        permission_classes=[IsRegistrar | IsDepartmentHead],
+    )
+    def modality(self, request, pk=None):
+        """Toggle an assignment's lecture meetings between sync and async.
+
+        Lab meetings keep their mode so the load still has a physical-room
+        requirement; only lecture/sync rows change.
+        """
+        assignment = get_object_or_404(
+            Assignment.objects.select_related(
+                "prof__department", "subject", "section"
+            ),
+            pk=pk,
+        )
+        if not request.user.is_staff:
+            department = Department.objects.filter(head=request.user).first()
+            if department is None or assignment.prof.department_id != department.id:
+                raise PermissionDenied(
+                    "Department heads can only edit their own department's "
+                    "assignments."
+                )
+        mode = str(request.data.get("mode") or "").strip().lower()
+        if mode not in {"sync", "async"}:
+            raise ValidationError(
+                {"mode": "Must be 'sync' or 'async'."}
+            )
+        slots = list(assignment.meetings.all())
+        if not slots:
+            raise ValidationError(
+                {"meetings": "This assignment has no meetings to update."}
+            )
+        target = (
+            MeetingSlot.Mode.SYNC
+            if mode == "sync"
+            else MeetingSlot.Mode.ASYNC
+        )
+        with transaction.atomic():
+            for slot in slots:
+                if slot.mode != MeetingSlot.Mode.LAB:
+                    slot.mode = target
+            MeetingSlot.objects.bulk_update(slots, ["mode"])
+            # ScheduledClass stores its own copy of the mode; keep generated and
+            # published runs consistent with the assignment.
+            ScheduledClass.objects.filter(assignment=assignment).exclude(
+                mode=MeetingSlot.Mode.LAB
+            ).update(mode=target)
+        return Response(
+            AssignmentSerializer(
+                assignment, context=self.get_serializer_context()
+            ).data
+        )
 
 
 @extend_schema_view(
@@ -165,6 +267,7 @@ class BusyBlockViewSet(viewsets.ModelViewSet):
         fields={
             "term_id": serializers.IntegerField(required=False),
             "replace_auto": serializers.BooleanField(required=False),
+            "department_id": serializers.IntegerField(required=False),
         },
     ),
     responses={
@@ -173,7 +276,7 @@ class BusyBlockViewSet(viewsets.ModelViewSet):
     },
 )
 class AutoAssignView(APIView):
-    permission_classes = [IsRegistrar]
+    permission_classes = [IsRegistrar | IsDepartmentHead]
 
     def post(self, request):
         term = AcademicTerm.objects.filter(is_active=True).first()
@@ -192,14 +295,68 @@ class AutoAssignView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        department = None
+        raw_department = request.data.get("department_id")
+        if request.user.is_staff:
+            if raw_department not in (None, ""):
+                try:
+                    department = Department.objects.get(pk=int(raw_department))
+                except (Department.DoesNotExist, ValueError, TypeError):
+                    return Response(
+                        {"error": f"Department {raw_department} not found."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+        else:
+            department = Department.objects.filter(head=request.user).first()
+            if department is None:
+                return Response(
+                    {"error": "Only department heads can scope this request."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            if raw_department not in (None, "") and str(department.pk) != str(
+                raw_department
+            ):
+                return Response(
+                    {
+                        "error": (
+                            "Department heads can only auto-assign their own "
+                            "department."
+                        )
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        if department is not None and not programs_for_department(
+            department.name
+        ):
+            return Response(
+                {
+                    "error": (
+                        f"{department.name} has no mapped academic programs "
+                        "for auto-assignment."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        replace_auto = request.data.get("replace_auto", False)
+        if isinstance(replace_auto, str):
+            replace_auto = replace_auto.strip().lower() in {
+                "1",
+                "true",
+                "yes",
+                "on",
+            }
+
         stats = auto_assign_professors(
             term,
-            replace_auto=bool(request.data.get("replace_auto", False)),
+            replace_auto=bool(replace_auto),
+            department=department,
         )
         return Response(
             {
                 "term_id": term.id,
-                "term": str(term),
+                "department_id": department.id if department else None,
                 **stats,
             },
             status=status.HTTP_200_OK,
@@ -573,6 +730,10 @@ class ScheduleRunClassesView(APIView):
             qs = qs.filter(room_id=self._int_param("room", params["room"]))
         if params.get("day"):
             qs = qs.filter(day=self._int_param("day", params["day"]))
+        if "department_id" in params:
+            qs = _filter_classes_by_department(
+                qs, params.get("department_id")
+            )
 
         return Response(ScheduledClassSerializer(qs, many=True).data)
 
@@ -705,6 +866,10 @@ class ScheduleMyView(APIView):
                     qs = qs.filter(assignment__prof_id=int(prof_id))
                 except (TypeError, ValueError):
                     pass
+            if "department_id" in request.query_params:
+                qs = _filter_classes_by_department(
+                    qs, request.query_params.get("department_id")
+                )
         elif hasattr(request.user, "prof"):
             # Professor sees only their classes
             prof = request.user.prof
@@ -759,7 +924,11 @@ class StudentScheduleView(APIView):
                 "assignment__section",
                 "room",
             )
-            .filter(assignment__section__name__iexact=section)
+            .filter(
+                assignment__section__name__iexact=section,
+                assignment__section__is_active=True,
+                assignment__subject__is_active=True,
+            )
             .order_by("day", "start_time")
         )
 
@@ -1660,6 +1829,9 @@ class PublicTermScheduleView(APIView):
             "assignment__subject",
             "assignment__section",
             "room",
+        ).filter(
+            assignment__section__is_active=True,
+            assignment__subject__is_active=True,
         ).order_by("day", "start_time")
 
         schedule_data = []
@@ -1740,7 +1912,10 @@ class PublicTermSectionsView(APIView):
             })
 
         # Get unique sections from published schedule
-        section_ids = run_obj.classes.values_list("assignment__section_id", flat=True).distinct()
+        section_ids = run_obj.classes.filter(
+            assignment__section__is_active=True,
+            assignment__subject__is_active=True,
+        ).values_list("assignment__section_id", flat=True).distinct()
         sections = Section.objects.filter(id__in=section_ids).select_related("term")
 
         sections_data = []
@@ -1791,11 +1966,16 @@ class PublicSectionScheduleView(APIView):
                 "message": f"No published schedule found for term {term_code}",
             })
 
-        section = get_object_or_404(Section, id=section_id, term=term)
+        section = get_object_or_404(
+            Section, id=section_id, term=term, is_active=True
+        )
 
         classes = run_obj.classes.select_related(
             "assignment__prof__user", "assignment__subject", "assignment__section", "room"
-        ).filter(assignment__section=section).order_by("day", "start_time")
+        ).filter(
+            assignment__section=section,
+            assignment__subject__is_active=True,
+        ).order_by("day", "start_time")
 
         if not classes.exists():
             return Response({

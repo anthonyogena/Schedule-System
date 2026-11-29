@@ -1,12 +1,16 @@
 import { useState, type FormEvent } from 'react';
-import { Building2, ClipboardList, Trash2 } from 'lucide-react';
+import { Building2, ClipboardList, Trash2, Zap } from 'lucide-react';
 import {
+  useAllAssignments,
+  useAutoAssign,
   useDepartments,
   useProfessorSubjects,
   useCreateProfessorSubject,
   useDeleteProfessorSubject,
   useProfessorsByDepartment,
   useSubjectsByDepartment,
+  useTerms,
+  useUpdateAssignmentModality,
 } from '../../../hooks/Schedule.hooks';
 import {
   Alert,
@@ -28,9 +32,14 @@ import {
 } from '../../../components/ui';
 import { ConfirmDialog } from '../../../components/shared/ConfirmDialog';
 import { useToast } from '../../../hooks/useToast';
+import type { AutoAssignResult } from '../../../types/Types';
 
 export default function DepartmentCreateAssignment() {
   const [selectedDeptId, setSelectedDeptId] = useState<number | null>(null);
+  const [selectedTermId, setSelectedTermId] = useState<number | null>(null);
+  const [autoAssignConfirmOpen, setAutoAssignConfirmOpen] = useState(false);
+  const [autoAssignSummary, setAutoAssignSummary] =
+    useState<AutoAssignResult | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{
     id: number;
     label: string;
@@ -39,8 +48,14 @@ export default function DepartmentCreateAssignment() {
 
   const departments = useDepartments({ headed: 'me' });
   const deptList = departments.data ?? [];
+  const termsQuery = useTerms();
+  const terms = termsQuery.data ?? [];
 
   const effectiveDeptId = selectedDeptId ?? deptList[0]?.id ?? null;
+  const activeTermId = terms.find((term) => term.is_active)?.id ??
+    terms[0]?.id ??
+    null;
+  const effectiveTermId = selectedTermId ?? activeTermId;
 
   const professorsQuery = useProfessorsByDepartment({
     departmentId: effectiveDeptId ?? undefined,
@@ -53,14 +68,59 @@ export default function DepartmentCreateAssignment() {
   );
   const createProfSubj = useCreateProfessorSubject(effectiveDeptId ?? 0);
   const deleteProfSubj = useDeleteProfessorSubject(effectiveDeptId ?? 0);
+  const teachingLoadsQuery = useAllAssignments({
+    termId: effectiveTermId,
+    departmentId: effectiveDeptId,
+    enabled: Boolean(effectiveDeptId),
+  });
+  const autoAssign = useAutoAssign();
+  const updateModality = useUpdateAssignmentModality();
 
   const isLoadingProfessors = professorsQuery.isLoading;
   const isLoadingSubjects = subjectsQuery.isLoading;
   const professors = professorsQuery.data ?? [];
   const subjects = subjectsQuery.data ?? [];
   const assignments = professorSubjectsQuery.data ?? [];
+  const teachingLoads = teachingLoadsQuery.data ?? [];
 
   const closeDelete = () => setDeleteTarget(null);
+
+  const handleAutoAssign = async () => {
+    if (!effectiveDeptId || !effectiveTermId) return;
+    try {
+      const result = await autoAssign.mutateAsync({
+        term_id: effectiveTermId,
+        department_id: effectiveDeptId,
+      });
+      setAutoAssignSummary(result);
+      toast.addToast({
+        type: 'success',
+        title: 'Auto-assignment complete',
+        description: `${result.created} created · ${result.skipped_existing} already assigned · ${result.unmatched} unmatched.`,
+      });
+    } catch {
+      toast.addToast({
+        type: 'error',
+        title: 'Auto-assignment failed',
+      });
+    }
+    setAutoAssignConfirmOpen(false);
+  };
+
+  const handleToggleModality = async (assignmentId: number, mode: 'sync' | 'async') => {
+    try {
+      await updateModality.mutateAsync({ id: assignmentId, mode });
+      toast.addToast({
+        type: 'success',
+        title: `Assignment set to ${mode === 'async' ? 'Asynchronous' : 'Synchronous'}.`,
+      });
+    } catch {
+      toast.addToast({
+        type: 'error',
+        title: 'Failed to update delivery modality.',
+      });
+    }
+  };
 
   const handleSave = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -147,9 +207,62 @@ export default function DepartmentCreateAssignment() {
           {currentDept?.name ?? 'Department'} assignments
         </h2>
         <p className='mt-1 text-body-sm text-text-secondary'>
-          Manage professor–subject qualifications for your department.
+          Manage professor–subject qualifications and auto-assign teaching
+          loads for your department.
         </p>
       </div>
+
+      <Card>
+        <CardBody className='flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between'>
+          <div className='w-full sm:max-w-xs'>
+            <SelectField
+              id='loads-academic-term'
+              label='Academic term'
+              value={String(effectiveTermId ?? '')}
+              onChange={(event) => {
+                setSelectedTermId(Number(event.target.value) || null);
+                setAutoAssignSummary(null);
+              }}
+              hint='Auto-assignment is scoped to this term.'
+            >
+              {terms.map((term) => (
+                <option key={term.id} value={String(term.id)}>
+                  {term.name}
+                  {term.is_active ? ' (active)' : ''}
+                </option>
+              ))}
+            </SelectField>
+          </div>
+          <Button
+            onClick={() => setAutoAssignConfirmOpen(true)}
+            disabled={!effectiveTermId || !effectiveDeptId}
+            loading={autoAssign.isPending}
+          >
+            <Zap size={16} aria-hidden='true' />
+            Auto-Assign Loads
+          </Button>
+        </CardBody>
+      </Card>
+
+      {autoAssignSummary && (
+        <Alert tone='success' title='Auto-assign summary'>
+          {autoAssignSummary.created} created ·{' '}
+          {autoAssignSummary.skipped_existing} already assigned ·{' '}
+          {autoAssignSummary.unmatched} unmatched.
+          {autoAssignSummary.requirements === 0 && (
+            <span className='mt-1 block text-caption text-text-secondary'>
+              No section-subject requirements were found for this term, so no
+              loads could be auto-assigned.
+            </span>
+          )}
+        </Alert>
+      )}
+
+      {teachingLoadsQuery.isError && (
+        <Alert tone='danger' title='Unable to load teaching loads'>
+          Refresh the page or try again later.
+        </Alert>
+      )}
 
       <div className='grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'>
         <Card className='flex min-w-0 flex-col'>
@@ -240,6 +353,7 @@ export default function DepartmentCreateAssignment() {
                 onChange={(e) => {
                   const id = Number(e.target.value) || null;
                   setSelectedDeptId(id);
+                  setAutoAssignSummary(null);
                 }}
               >
                 {deptList.map((dept) => (
@@ -307,6 +421,91 @@ export default function DepartmentCreateAssignment() {
           </CardBody>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader>
+          <div>
+            <CardTitle>Teaching loads</CardTitle>
+            <p className='mt-1 text-body-sm text-text-secondary'>
+              {teachingLoads.length} assignment
+              {teachingLoads.length !== 1 ? 's' : ''} for the selected term.
+              Existing manual assignments are preserved by auto-assignment.
+            </p>
+          </div>
+        </CardHeader>
+        {teachingLoadsQuery.isLoading ? (
+          <CardBody className='flex items-center gap-2 py-8 text-body-sm text-text-secondary'>
+            <div className='h-5 w-5 animate-spin rounded-full border-2 border-border border-t-apple-green-600' />
+            Loading teaching loads…
+          </CardBody>
+        ) : teachingLoads.length === 0 ? (
+          <EmptyState
+            className='py-10'
+            icon={ClipboardList}
+            title='No teaching loads yet'
+            description='Use Auto-Assign Loads to assign qualified professors, or add qualifications first.'
+          />
+        ) : (
+          <TableContainer className='rounded-none border-0'>
+            <Table aria-label='Department teaching loads'>
+              <THead>
+                <TR>
+                  <TH>Professor</TH>
+                  <TH>Subject</TH>
+                  <TH>Section</TH>
+                  <TH>Meetings</TH>
+                  <TH className='text-right'>Modality</TH>
+                </TR>
+              </THead>
+              <TBody>
+                {teachingLoads.map((load) => {
+                  const isAsync = load.meetings.some(
+                    (meeting) => meeting.mode === 'async'
+                  );
+                  return (
+                    <TR key={load.id}>
+                      <TD className='font-medium'>{load.prof_name}</TD>
+                      <TD>{load.subject_label}</TD>
+                      <TD>{load.section_name}</TD>
+                      <TD className='text-caption text-text-tertiary'>
+                        {load.meetings
+                          .map((meeting) => meeting.mode)
+                          .join(' + ') || '—'}
+                      </TD>
+                      <TD>
+                        <div className='flex justify-end'>
+                          <Button
+                            variant='secondary'
+                            size='sm'
+                            disabled={updateModality.isPending}
+                            onClick={() =>
+                              handleToggleModality(
+                                load.id,
+                                isAsync ? 'sync' : 'async'
+                              )
+                            }
+                          >
+                            {isAsync ? 'Set Synchronous' : 'Set Asynchronous'}
+                          </Button>
+                        </div>
+                      </TD>
+                    </TR>
+                  );
+                })}
+              </TBody>
+            </Table>
+          </TableContainer>
+        )}
+      </Card>
+
+      <ConfirmDialog
+        isOpen={autoAssignConfirmOpen}
+        onCancel={() => setAutoAssignConfirmOpen(false)}
+        title='Auto-assign teaching loads'
+        message={`Auto-assign loads for ${currentDept?.name ?? 'this department'} in ${terms.find((term) => term.id === effectiveTermId)?.name ?? 'the selected term'}? Existing manual assignments are preserved and only missing section-subject loads are created.`}
+        onConfirm={handleAutoAssign}
+        confirmText='Auto-assign'
+      />
 
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}

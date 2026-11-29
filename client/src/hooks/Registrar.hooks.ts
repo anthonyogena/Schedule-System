@@ -71,12 +71,6 @@ export function useCreateAssignment() {
   });
 }
 
-export function useImportPreview() {
-  return useMutation({
-    mutationFn: (file: File) => scheduleService.importPreview(file),
-  });
-}
-
 export function useGenerateSchedule() {
   const queryClient = useQueryClient();
 
@@ -87,12 +81,5 @@ export function useGenerateSchedule() {
       queryClient.invalidateQueries({ queryKey: ['registrar-all-schedules'] });
       queryClient.invalidateQueries({ queryKey: ['registrar-all-assignments'] });
     },
-  });
-}
-
-export function useImportCommit() {
-  return useMutation({
-    mutationFn: (previewToken: string) =>
-      scheduleService.importCommit(previewToken),
   });
 }

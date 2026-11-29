@@ -123,7 +123,7 @@ class EdgeCaseTests(TestCase):
             year=2030, semester=1,
             start_date=date(2030, 8, 1),
             end_date=date(2030, 12, 20),
-            is_active=True
+            is_active=False
         )
         term2 = AcademicTermFactory(
             year=2030, semester=2,
@@ -313,7 +313,7 @@ class EdgeCaseTests(TestCase):
             year=2025, semester=1,
             start_date=date(2025, 8, 1),
             end_date=date(2025, 12, 20),
-            is_active=True
+            is_active=False
         )
         
         scenario = build_scenario(term=empty_term)
@@ -329,7 +329,7 @@ class EdgeCaseTests(TestCase):
             year=2025, semester=1,
             start_date=date(2025, 8, 1),
             end_date=date(2025, 12, 20),
-            is_active=True
+            is_active=False
         )
         
         # No rooms created

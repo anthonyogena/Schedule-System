@@ -11,11 +11,24 @@ def program_from_name(name):
 
 
 class Subject(models.Model):
+    SEMESTER_CHOICES = [
+        (1, "1st Semester"),
+        (2, "2nd Semester"),
+        (3, "Summer"),
+    ]
+
     code = models.CharField(max_length=20, unique=True)
     title = models.CharField(max_length=200)
     units = models.PositiveSmallIntegerField(default=3)
     lec_hours = models.PositiveSmallIntegerField(default=0)
     lab_hours = models.PositiveSmallIntegerField(default=0)
+    semester = models.PositiveSmallIntegerField(
+        choices=SEMESTER_CHOICES,
+        null=True,
+        blank=True,
+        help_text="Leave blank when the subject is offered in any semester.",
+    )
+    is_active = models.BooleanField(default=True)
 
     class Meta:
         ordering = ["code"]
@@ -64,6 +77,7 @@ class Section(models.Model):
     headcount = models.PositiveIntegerField()
     program = models.CharField(max_length=20, blank=True, default="")  # e.g., "BSIT", "BSCS"
     year_level = models.PositiveSmallIntegerField(default=1)
+    is_active = models.BooleanField(default=True)
     term = models.ForeignKey(
         "timetable.AcademicTerm",
         on_delete=models.CASCADE,
