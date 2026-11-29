@@ -103,6 +103,8 @@ def _get_section_requirements(term: AcademicTerm) -> List[Dict[str, Any]]:
         Q(term=term) | Q(term__isnull=True),
         section__is_active=True,
         subject__is_active=True,
+    ).filter(
+        Q(subject__semester__isnull=True) | Q(subject__semester=term.semester)
     ).select_related('section', 'subject')
     
     for ss in section_subjects:
@@ -300,15 +302,28 @@ def check_feasibility(term: AcademicTerm) -> Dict[str, Any]:
                 recommendations.append(f'Add general rooms or assign rooms to department {dept_id}')
     
     # --- 5. Professor qualification coverage ---
-    required_subjects = set()
-    for req in requirements:
-        required_subjects.add(req['subject_id'])
+    # Only subjects that are actually part of the active term matter here;
+    # SectionSubject rows may include curriculum electives that no professor
+    # has been assigned yet.
+    assignment_subjects = set(
+        Assignment.objects.filter(term=term).values_list("subject_id", flat=True)
+    )
+    required_subjects = assignment_subjects or {
+        req['subject_id'] for req in requirements
+    }
     
     qualified_subjects = set()
-    for subjs in qualifications.values():
-        qualified_subjects.update(subjs)
+    from catalog.models import ProfessorSubject
+
+    if required_subjects:
+        qualified_subjects = set(
+            ProfessorSubject.objects.filter(
+                subject_id__in=required_subjects,
+                professor__user__is_active=True,
+            ).values_list("subject_id", flat=True)
+        )
     
-    unqualified = required_subjects - qualified_subjects
+    unqualified = required_subjects - qualified_subjects - assignment_subjects
     if unqualified:
         violations.append({
             'type': 'qualification_gap',

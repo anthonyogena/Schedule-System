@@ -322,11 +322,16 @@ class MeetingPreferenceSerializer(serializers.Serializer):
     )
     preferred_start = serializers.TimeField(required=False, allow_null=True)
     preferred_end = serializers.TimeField(required=False, allow_null=True)
+    earliest_start = serializers.TimeField(required=False, allow_null=True)
+    latest_end = serializers.TimeField(required=False, allow_null=True)
 
     def validate(self, attrs):
-        if attrs.get("preferred_start") and attrs.get("preferred_end"):
-            if attrs["preferred_start"] >= attrs["preferred_end"]:
-                raise serializers.ValidationError("preferred_start must be before preferred_end")
+        start = attrs.get("earliest_start") or attrs.get("preferred_start")
+        end = attrs.get("latest_end") or attrs.get("preferred_end")
+        if start and end and start >= end:
+            raise serializers.ValidationError(
+                "Earliest start must be before latest end."
+            )
         return attrs
 
 

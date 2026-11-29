@@ -347,6 +347,26 @@ class TeachingDepartmentHeadTests(APITestCase):
         self.assertEqual(listed.status_code, 200)
         self.assertEqual(len(listed.data["results"]), 1)
 
+    def test_preference_meeting_time_range_is_validated(self):
+        response = self.client.post(
+            reverse("professor-preference-list"),
+            {
+                "subject": self.subject.id,
+                "section": None,
+                "meetings": [
+                    {
+                        "mode": "sync",
+                        "duration_slots": 2,
+                        "preferred_start": "10:00",
+                        "preferred_end": "09:00",
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Earliest start", str(response.data))
+
     def test_duplicate_preference_returns_400_detail(self):
         payload = {
             "subject": self.subject.id,

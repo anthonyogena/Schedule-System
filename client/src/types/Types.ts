@@ -492,6 +492,8 @@ export interface MeetingPreference {
   preferred_days?: number[];
   preferred_start?: string | null;
   preferred_end?: string | null;
+  earliest_start?: string | null;
+  latest_end?: string | null;
 }
 
 export interface ProfessorPreference {
