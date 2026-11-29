@@ -271,11 +271,14 @@ export default function ProfessorCoursePreferenceForm({
       });
       refetch();
       onChange?.();
-    } catch {
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Please try again.';
+      setFormError(message);
       toast.addToast({
         type: 'error',
         title: 'Could not add preference',
-        description: 'Please try again.',
+        description: message,
       });
     }
   };

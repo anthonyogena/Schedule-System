@@ -514,7 +514,7 @@ export default function RegistrarMasterDataPage() {
 
   return (
     <section className='w-full max-w-7xl px-6 py-6'>
-      <div className='flex items-center justify-between mb-6'>
+      <div className='flex flex-col gap-3 mb-6 sm:flex-row sm:items-center sm:justify-between'>
         <div>
           <h1 className='text-lg font-medium text-text-primary'>
             Master Data
@@ -523,7 +523,7 @@ export default function RegistrarMasterDataPage() {
             Manage departments, professors, rooms, subjects and sections.
           </p>
         </div>
-        <div className='flex gap-2'>
+        <div className='flex flex-wrap gap-2'>
           {[
             'Departments',
             'Professors',
@@ -628,8 +628,8 @@ export default function RegistrarMasterDataPage() {
           )}
         </div>
 
-        <div className='max-h-[calc(100vh-14rem)] overflow-y-scroll visible-scrollbar border border-border rounded-lg'>
-          <table className='w-full text-xs border-collapse'>
+        <div className='max-h-[calc(100vh-14rem)] overflow-auto visible-scrollbar border border-border rounded-lg'>
+          <table className='w-full min-w-[820px] text-xs border-collapse'>
             <thead className='sticky top-0 z-10 bg-surface'>
               <tr className='border-b border-border text-left text-[10px] text-text-secondary uppercase'>
                 <th className='px-3 py-2'>#</th>

@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView, TokenVerifyView
 
-from core.permissions import IsRegistrarOrReadOnly
+from core.permissions import IsProfessor as IsProfessorRole, IsRegistrarOrReadOnly
 
 from .models import (
     PasswordResetToken,
@@ -351,7 +351,7 @@ class ProfessorPreferenceViewSet(viewsets.ModelViewSet):
     """Professor's course preferences for active term."""
 
     serializer_class = ProfessorPreferenceSerializer
-    permission_classes = [IsProfessor]
+    permission_classes = [IsProfessorRole]
 
     def get_queryset(self):
         from timetable.models import AcademicTerm
@@ -374,11 +374,23 @@ class ProfessorPreferenceViewSet(viewsets.ModelViewSet):
         return ProfessorPreferenceSerializer
 
     def perform_create(self, serializer):
+        from django.db import IntegrityError, transaction
+
         from timetable.models import AcademicTerm
+
         active_term = AcademicTerm.objects.filter(is_active=True).first()
         if not active_term:
             raise serializers.ValidationError("No active term found.")
-        serializer.save(professor=self.request.user.prof, term=active_term)
+        try:
+            with transaction.atomic():
+                serializer.save(
+                    professor=self.request.user.prof, term=active_term
+                )
+        except IntegrityError:
+            raise serializers.ValidationError(
+                "A preference for this subject and section already exists "
+                "for the active term."
+            )
 
 
 @extend_schema_view(
@@ -387,7 +399,7 @@ class ProfessorPreferenceViewSet(viewsets.ModelViewSet):
 class ProfessorPreferenceSubmitView(APIView):
     """Submit a preference for department head review."""
 
-    permission_classes = [IsProfessor]
+    permission_classes = [IsProfessorRole]
 
     @extend_schema(
         tags=["professor-preferences"],
@@ -462,33 +474,23 @@ class ProfessorPreferenceSubmitView(APIView):
 class ProfessorAvailabilityViewSet(viewsets.ModelViewSet):
     """Professor's availability windows (1-hour blocks)."""
 
-    permission_classes = [IsProfessor]
+    permission_classes = [IsProfessorRole]
 
     def get_queryset(self):
-        from timetable.models import AcademicTerm, AvailabilityWindow
+        from timetable.models import AvailabilityWindow
+
         user = self.request.user
         if not hasattr(user, "prof"):
             return AvailabilityWindow.objects.none()
 
-        active_term = AcademicTerm.objects.filter(is_active=True).first()
-        if not active_term:
-            return AvailabilityWindow.objects.none()
-
-        return AvailabilityWindow.objects.filter(
-            prof=user.prof,
-            term=active_term,
-        ).select_related("prof")
+        return AvailabilityWindow.objects.filter(prof=user.prof)
 
     def get_serializer_class(self):
         from timetable.serializers import AvailabilityWindowSerializer
         return AvailabilityWindowSerializer
 
     def perform_create(self, serializer):
-        from timetable.models import AcademicTerm
-        active_term = AcademicTerm.objects.filter(is_active=True).first()
-        if not active_term:
-            raise serializers.ValidationError("No active term found.")
-        serializer.save(prof=self.request.user.prof, term=active_term)
+        serializer.save(prof=self.request.user.prof)
 
 
 @extend_schema_view(
@@ -558,7 +560,9 @@ class DepartmentHeadPublishView(APIView):
             )
 
         try:
-            pref = ProfessorPreference.objects.select_related("professor__department").get(
+            pref = ProfessorPreference.objects.select_related(
+                "professor__department", "professor__user"
+            ).get(
                 pk=pk,
                 professor__department=dept,
             )
@@ -576,6 +580,11 @@ class DepartmentHeadPublishView(APIView):
 
         action = request.data.get("action", "publish")
         notes = request.data.get("notes", "")
+        if pref.professor.user_id == request.user.id:
+            # Self-review is allowed so a teaching head's preference is never
+            # stranded, but the audit trail must say so (once).
+            if not notes.startswith("Self-approved: "):
+                notes = f"Self-approved: {notes}" if notes else "Self-approved: "
 
         from django.utils import timezone
         if action == "publish":
@@ -647,23 +656,31 @@ class DepartmentHeadBatchPublishView(APIView):
         prefs = ProfessorPreference.objects.filter(
             id__in=preference_ids,
             professor__department=dept,
-        ).select_related("professor__department")
+        ).select_related("professor__department", "professor__user")
 
         updated = 0
         from django.utils import timezone
         for pref in prefs:
             if pref.status in ["draft", "submitted"]:
+                pref_notes = notes
+                if pref.professor.user_id == request.user.id:
+                    if not notes.startswith("Self-approved: "):
+                        pref_notes = (
+                            f"Self-approved: {notes}"
+                            if notes
+                            else "Self-approved: "
+                        )
                 if action == "publish":
                     pref.status = "published"
                     pref.published_at = timezone.now()
                 else:
                     pref.status = "rejected"
                 pref.reviewed_by = user
-                pref.review_notes = notes
+                pref.review_notes = pref_notes
                 pref.save(update_fields=["status", "published_at", "reviewed_by", "review_notes", "updated_at"])
                 pref.submission_items.update(
                     action="publish" if action == "publish" else "reject",
-                    notes=notes,
+                    notes=pref_notes,
                 )
                 updated += 1
 

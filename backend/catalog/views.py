@@ -1,3 +1,4 @@
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema_view, extend_schema
 from rest_framework import permissions, status, viewsets
@@ -259,9 +260,13 @@ class SectionSubjectViewSet(viewsets.ModelViewSet):
                 pass
         if term:
             try:
-                qs = qs.filter(section__term_id=int(term))
+                term_id = int(term)
             except (TypeError, ValueError):
-                pass
+                term_id = None
+            if term_id is not None:
+                qs = qs.filter(
+                    Q(term_id=term_id) | Q(term__isnull=True)
+                )
         return qs
 
 

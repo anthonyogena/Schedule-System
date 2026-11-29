@@ -162,6 +162,7 @@ export interface SectionSubject {
   subject: number;
   subject_code: string;
   subject_title: string;
+  term: number | null;
 }
 
 export interface AutoAssignResult {

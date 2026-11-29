@@ -382,6 +382,7 @@ class ProfessorPreferenceSerializer(serializers.ModelSerializer):
             "subject_code",
             "subject_title",
             "section_name",
+            "term",
             "term_code",
             "meetings_validated",
             "submitted_at",
@@ -409,6 +410,10 @@ class ProfessorPreferenceSerializer(serializers.ModelSerializer):
             user = getattr(self.context.get("request"), "user", None)
             professor = getattr(user, "prof", None)
         term = attrs.get("term") or (self.instance.term if self.instance else None)
+        if term is None:
+            from timetable.models import AcademicTerm
+
+            term = AcademicTerm.objects.filter(is_active=True).first()
 
         if professor and term:
             qs = ProfessorPreference.objects.filter(professor=professor, term=term)

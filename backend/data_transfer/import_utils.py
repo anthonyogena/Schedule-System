@@ -1,5 +1,6 @@
 import csv
 import io
+import re
 import zipfile
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
@@ -28,6 +29,7 @@ SHEET_MODELS = [
     "Sections",
     "Professors",
     "ProfessorPreferences",
+    "Curriculum",
     "Assignments",
     "Meetings",
     "Availability",
@@ -38,7 +40,7 @@ SHEET_MODELS = [
 # ProfessorPreferences sheet (+ Instructions).
 # The 4 legacy sheets remain accepted on upload for older 9-sheet workbooks.
 TEMPLATE_SHEETS = ["Departments", "Rooms", "Subjects", "Sections", "Professors"]
-TEMPLATE_ALL_SHEETS = [*TEMPLATE_SHEETS, "ProfessorPreferences"]
+TEMPLATE_ALL_SHEETS = [*TEMPLATE_SHEETS, "ProfessorPreferences", "Curriculum"]
 
 REQUIRED_COLUMNS = {
     "Departments": ["name"],
@@ -48,6 +50,7 @@ REQUIRED_COLUMNS = {
     # Professors rows need email OR (legacy) user_id; enforced in _validate_rows.
     "Professors": [],
     "ProfessorPreferences": ["professor_email", "subject_code"],
+    "Curriculum": ["program", "year_level", "semester", "subject_code"],
     "Assignments": ["professor_id", "subject_id", "section_id"],
     "Meetings": ["assignment_id", "order", "mode"],
     "Availability": ["professor_id", "day", "start_time", "end_time"],
@@ -58,7 +61,7 @@ OPTIONAL_COLUMNS = {
     "Departments": [],
     "Rooms": ["department_name", "department_id"],
     "Subjects": ["units", "semester"],
-    "Sections": ["program"],
+    "Sections": ["program", "year_level"],
     "Professors": [
         "email",
         "first_name",
@@ -77,6 +80,7 @@ OPTIONAL_COLUMNS = {
         "end_time",
         "mode",
     ],
+    "Curriculum": [],
     "Assignments": ["term_id"],
     "Meetings": ["duration_slots"],
     "Availability": ["is_preferred"],
@@ -125,6 +129,12 @@ TEMPLATE_COLUMNS["ProfessorPreferences"] = [
     "end_time",
     "mode",
 ]
+TEMPLATE_COLUMNS["Curriculum"] = [
+    "program",
+    "year_level",
+    "semester",
+    "subject_code",
+]
 
 # Auto-fill formula rows written into Rooms/Professors regardless of data:
 # rows 2..501 (500 rows) so users can paste large batches under the header.
@@ -162,6 +172,7 @@ TEMPLATE_COLUMN_GUIDE = {
         ("name", "Required", "Unique section name (max 50 characters). Sample: BSCS 3-A."),
         ("headcount", "Required", "Positive integer number of students."),
         ("program", "Optional", "Program code such as BSCS or BSIT (max 20 characters). Leave blank to derive it from the section name."),
+        ("year_level", "Optional", "Year level 1-6. Leave blank to derive it from the section name (e.g., 'BSCS 3-A' becomes 3)."),
     ],
     "Professors": [
         ("id", "Optional", "Integer primary key. Leave blank to create; type an existing id to update. An id that does not exist in the database is rejected for that row."),
@@ -182,6 +193,12 @@ TEMPLATE_COLUMN_GUIDE = {
         ("end_time", "Optional", "Meeting end time in 24-hour HH:MM. Required together with days and start_time; must be after start_time."),
         ("mode", "Optional", "Delivery mode for the meeting: sync, lab, or async. Defaults to sync."),
     ],
+    "Curriculum": [
+        ("program", "Required", "Program code such as BSCS or BSIT. Matches imported or existing Sections."),
+        ("year_level", "Required", "Positive integer year level (1-6)."),
+        ("semester", "Required", "Semester this subject is taken: 1, 2, or 3 (Summer)."),
+        ("subject_code", "Required", "Subject code (case-insensitive). Matches a subject already in the database or one created on the Subjects sheet of this workbook."),
+    ],
 }
 
 TEMPLATE_GENERAL_NOTES = [
@@ -198,6 +215,7 @@ TEMPLATE_GENERAL_NOTES = [
     "Rooms have no room-type column. Use descriptive names such as 'CS Lecture Room 1' or 'CS Computer Laboratory 1'.",
     "Sections 'program' is optional (max 20 characters): leave it blank to derive it from the section name (e.g., 'BSCS 3-A' becomes BSCS).",
     "Subjects 'semester' is optional: 1, 2, or 3 (Summer). Leave it blank when the subject is offered in any semester.",
+    "Curriculum is optional: list program, year_level, semester, and subject_code. Rows matching the selected term's semester create SectionSubject requirements for every active section of that program/year before auto-assignment runs.",
     "Professors are matched by email (case-insensitive): a new email creates the login account and profile; an existing email updates that professor. Passwords are never set or reset by an import.",
     "The 'department_name' columns (Rooms and Professors) are now the preferred way to link a department; the optional legacy 'department_id' column still works.",
     "ProfessorPreferences is optional: list one preferred subject per row. An active academic term is required when it has rows.",
@@ -310,6 +328,12 @@ def parse_semester(value: Any) -> int | None:
     if value is None or str(value).strip() == "":
         return None
     return _SEMESTER_ALIASES.get(str(value).strip().lower())
+
+
+def year_level_from_name(name: Any) -> int | None:
+    """Derive a year level from a section name like 'BSIT 2-A'."""
+    match = re.match(r"^[A-Za-z]+\s*(\d)", str(name or "").strip())
+    return int(match.group(1)) if match else None
 
 
 def parse_bool(value: Any) -> bool | None:
@@ -736,6 +760,46 @@ class ImportProcessor:
                         if ival is None or ival <= 0:
                             result.valid = False
                             result.errors.append(ImportError(sheet_name, row_num, col, "Headcount must be positive integer"))
+                    elif sheet_name == "Sections" and col == "year_level":
+                        if val is not None and str(val).strip() != "":
+                            ival = parse_int(val)
+                            if ival is None or ival <= 0:
+                                result.valid = False
+                                result.errors.append(
+                                    ImportError(
+                                        sheet_name,
+                                        row_num,
+                                        col,
+                                        "Year level must be a positive integer",
+                                    )
+                                )
+                    elif sheet_name == "Curriculum" and col == "year_level":
+                        ival = parse_int(val)
+                        if ival is None or ival <= 0:
+                            result.valid = False
+                            result.errors.append(
+                                ImportError(
+                                    sheet_name,
+                                    row_num,
+                                    col,
+                                    "Year level must be a positive integer",
+                                )
+                            )
+                    elif sheet_name == "Curriculum" and col == "semester":
+                        if (
+                            val is None
+                            or str(val).strip() == ""
+                            or parse_semester(val) is None
+                        ):
+                            result.valid = False
+                            result.errors.append(
+                                ImportError(
+                                    sheet_name,
+                                    row_num,
+                                    col,
+                                    f"Invalid semester '{val}'. Use 1, 2, or Summer.",
+                                )
+                            )
                     elif sheet_name == "Meetings" and col == "mode":
                         if parse_mode(val) is None:
                             result.valid = False
@@ -1217,6 +1281,94 @@ class ImportProcessor:
                 result.valid = False
                 result.errors.append(ImportError("BusyBlocks", row.get("_row_num", 0), "professor_id", f"Professor {pid} not found"))
 
+        curriculum_rows = parsed_data.get("Curriculum", [])
+        if curriculum_rows:
+            from django.db.models import Q
+
+            from catalog.models import Section
+
+            workbook_program_years = set()
+            for section_row in parsed_data.get("Sections", []):
+                program = str(section_row.get("program") or "").strip().upper()
+                year = parse_int(section_row.get("year_level")) or year_level_from_name(
+                    section_row.get("name")
+                )
+                if program and year:
+                    workbook_program_years.add((program, year))
+            db_program_years = set(
+                Section.objects.filter(is_active=True)
+                .filter(Q(term=term) | Q(term__isnull=True))
+                .values_list("program", "year_level")
+            )
+            db_program_years = {
+                (str(program or "").upper(), year)
+                for program, year in db_program_years
+                if program
+            }
+            known_program_years = workbook_program_years | db_program_years
+            known_codes = {
+                str(row.get("code") or "").strip().casefold()
+                for row in parsed_data.get("Subjects", [])
+            } | {
+                code.casefold()
+                for code in Subject.objects.values_list("code", flat=True)
+            }
+            workbook_subject_semesters = {
+                str(row.get("code") or "").strip().casefold(): parse_semester(
+                    row.get("semester")
+                )
+                for row in parsed_data.get("Subjects", [])
+            }
+            db_subject_semesters = {
+                code.casefold(): semester
+                for code, semester in Subject.objects.values_list(
+                    "code", "semester"
+                )
+            }
+            for row in curriculum_rows:
+                row_num = row.get("_row_num", 0)
+                program = str(row.get("program") or "").strip().upper()
+                year = parse_int(row.get("year_level"))
+                semester = parse_semester(row.get("semester"))
+                code = str(row.get("subject_code") or "").strip()
+                key = code.casefold()
+                if program and year and (program, year) not in known_program_years:
+                    result.valid = False
+                    result.errors.append(
+                        ImportError(
+                            "Curriculum",
+                            row_num,
+                            "program",
+                            f"No active sections found for program "
+                            f"'{program}' year {year}",
+                        )
+                    )
+                if code and key not in known_codes:
+                    result.valid = False
+                    result.errors.append(
+                        ImportError(
+                            "Curriculum",
+                            row_num,
+                            "subject_code",
+                            f"Subject '{code}' not found",
+                        )
+                    )
+                elif code and semester is not None:
+                    explicit = workbook_subject_semesters.get(key)
+                    if explicit is None:
+                        explicit = db_subject_semesters.get(key)
+                    if explicit is not None and explicit != semester:
+                        result.valid = False
+                        result.errors.append(
+                            ImportError(
+                                "Curriculum",
+                                row_num,
+                                "semester",
+                                f"Subject '{code}' is offered in semester "
+                                f"{explicit}, not {semester}",
+                            )
+                        )
+
         sync_modes = {"sync", "lab"}
         assignment_meetings = {}
         for row in parsed_data.get("Meetings", []):
@@ -1269,6 +1421,7 @@ class ImportProcessor:
             "Sections": ["name", "headcount", "program", "year_level", "term_id"],
             "Professors": ["email", "first_name", "last_name", "department_name", "department_id", "max_hours"],
             "ProfessorPreferences": ["professor_email", "subject_code", "priority", "days", "start_time", "end_time", "mode"],
+            "Curriculum": ["program", "year_level", "semester", "subject_code"],
             "Assignments": ["professor_id", "subject_id", "section_id", "term_id"],
             "Meetings": ["assignment_id", "order", "mode", "duration_slots"],
             "Availability": ["professor_id", "day", "start_time", "end_time", "is_preferred"],
@@ -1441,6 +1594,81 @@ class ImportProcessor:
             if creates or updates:
                 result.details.append({
                     "model": "ProfessorPreferences",
+                    "action": "create" if creates and not updates else ("update" if updates and not creates else "mixed"),
+                    "count": creates + updates,
+                })
+
+        curriculum_rows = parsed_data.get("Curriculum", [])
+        if curriculum_rows:
+            from django.db.models import Q
+
+            from catalog.models import SectionSubject
+
+            creates = 0
+            updates = 0
+            items = []
+            for row in curriculum_rows:
+                row_num = row.get("_row_num", 0)
+                row_errors = list(error_lookup.get(("Curriculum", row_num), []))
+                program = str(row.get("program") or "").strip()
+                year = parse_int(row.get("year_level"))
+                semester = parse_semester(row.get("semester"))
+                code = str(row.get("subject_code") or "").strip()
+                if row_errors:
+                    action = "error"
+                elif not term or semester != term.semester:
+                    action = "skip"
+                else:
+                    subject = Subject.objects.filter(code__iexact=code).first()
+                    sections = Section.objects.filter(
+                        program__iexact=program,
+                        year_level=year,
+                        is_active=True,
+                    ).filter(Q(term=term) | Q(term__isnull=True))
+                    total = sections.count()
+                    workbook_total = sum(
+                        1
+                        for section_row in parsed_data.get("Sections", [])
+                        if str(section_row.get("program") or "").strip().upper()
+                        == program.upper()
+                        and (
+                            parse_int(section_row.get("year_level"))
+                            or year_level_from_name(section_row.get("name"))
+                        )
+                        == year
+                    )
+                    total += workbook_total
+                    if subject is None or total == 0:
+                        action = "error"
+                    else:
+                        existing = SectionSubject.objects.filter(
+                            section__in=sections,
+                            subject=subject,
+                            term=term,
+                        ).count()
+                        if existing >= total:
+                            action = "update"
+                            updates += 1
+                        else:
+                            action = "create"
+                            creates += 1
+                data = {}
+                for field in display_fields["Curriculum"]:
+                    val = row.get(field)
+                    if val is not None and val != "":
+                        data[field] = val
+                items.append({
+                    "row": row_num,
+                    "action": action,
+                    "errors": row_errors,
+                    "data": data,
+                })
+            result.summary["creates"] += creates
+            result.summary["updates"] += updates
+            result.preview_items["Curriculum"] = items
+            if creates or updates:
+                result.details.append({
+                    "model": "Curriculum",
                     "action": "create" if creates and not updates else ("update" if updates and not creates else "mixed"),
                     "count": creates + updates,
                 })
@@ -1727,8 +1955,13 @@ class ImportProcessor:
                             "name": row["name"],
                             "headcount": parse_int(row["headcount"]),
                             "term_id": parse_int(row.get("term_id")) or None,
-                            # Blank program is derived from the name by Section.save().
+                            # Blank program/year_level are derived from the name.
                             "program": (row.get("program") or "").strip(),
+                            "year_level": (
+                                parse_int(row.get("year_level"))
+                                or year_level_from_name(row["name"])
+                                or 1
+                            ),
                         },
                         pk=row.get("id"),
                     )
@@ -1736,6 +1969,64 @@ class ImportProcessor:
                         result.summary["creates"] += 1
                     else:
                         result.summary["updates"] += 1
+
+                # Curriculum: create term-scoped SectionSubject requirements
+                # for every active section of the program/year before
+                # auto-assignment runs.
+                curriculum_rows = parsed_data.get("Curriculum", [])
+                if curriculum_rows:
+                    if resolved_term is None:
+                        raise ValueError(
+                            "No academic term selected for curriculum sync."
+                        )
+                    from django.db.models import Q
+
+                    from catalog.models import SectionSubject
+
+                    for row in curriculum_rows:
+                        if (
+                            parse_semester(row.get("semester"))
+                            != resolved_term.semester
+                        ):
+                            continue
+                        code = str(row.get("subject_code") or "").strip()
+                        subject = Subject.objects.filter(
+                            code__iexact=code
+                        ).first()
+                        if subject is None:
+                            raise ValueError(
+                                f"Subject '{code}' not found"
+                            )
+                        sections = Section.objects.filter(
+                            program__iexact=str(
+                                row.get("program") or ""
+                            ).strip(),
+                            year_level=parse_int(row.get("year_level")),
+                            is_active=True,
+                        ).filter(
+                            Q(term=resolved_term) | Q(term__isnull=True)
+                        )
+                        if not sections.exists():
+                            raise ValueError(
+                                f"No active sections for program "
+                                f"'{row.get('program')}' year "
+                                f"{row.get('year_level')}"
+                            )
+                        for section in sections:
+                            obj, created = self._upsert(
+                                manifest,
+                                SectionSubject,
+                                {},
+                                lookup={
+                                    "section": section,
+                                    "subject": subject,
+                                    "term": resolved_term,
+                                },
+                            )
+                            if created:
+                                result.summary["creates"] += 1
+                            else:
+                                result.summary["updates"] += 1
 
                 # Professors
                 for row in parsed_data.get("Professors", []):
@@ -1886,6 +2177,25 @@ class ImportProcessor:
                         else:
                             result.summary["updates"] += 1
 
+                        # A preferred subject also qualifies the professor;
+                        # auto-assign reads ProfessorSubject, not preferences.
+                        from catalog.models import ProfessorSubject
+
+                        qualification = ProfessorSubject.objects.filter(
+                            professor=prof, subject=subject
+                        ).first()
+                        if qualification is None:
+                            qualification = ProfessorSubject.objects.create(
+                                professor=prof, subject=subject
+                            )
+                            self._record(
+                                manifest,
+                                ProfessorSubject,
+                                qualification,
+                                True,
+                                None,
+                            )
+
                         # Mirror the preferred day/time blocks into availability
                         # so the solver treats them as preferred windows.
                         if meetings:
@@ -2030,6 +2340,21 @@ class ImportProcessor:
                     result.auto_assign_summary = auto_assign_professors(
                         resolved_term
                     )
+                    # Track auto-created loads so a rollback removes them too.
+                    for item in result.auto_assign_summary.get(
+                        "created_items", []
+                    ):
+                        assignment = Assignment.objects.filter(
+                            pk=item["assignment_id"]
+                        ).first()
+                        if assignment is not None:
+                            self._record(
+                                manifest,
+                                Assignment,
+                                assignment,
+                                True,
+                                None,
+                            )
 
                 from .models import ImportBatch
 

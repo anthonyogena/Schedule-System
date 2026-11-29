@@ -15,7 +15,6 @@ import TeacherRoomPage from './pages/teacher/TeacherRoomPage';
 import TeacherRoomDetailPage from './pages/teacher/TeacherRoomDetailPage';
 import TeacherSchedulesPage from './pages/teacher/TeacherSchedulesPage';
 import TeacherProfilePage from './pages/teacher/TeacherProfilePage';
-import TeacherDepartmentPage from './pages/teacher/DepartmentPage';
 import StudentScheduleLookupPage from './pages/student/StudentScheduleLookupPage';
 import RegistrarDashboardPage from './pages/registrar/RegistrarDashboardPage';
 import RegistrarScheduleManagementPage from './pages/registrar/RegistrarScheduleManagementPage';
@@ -124,14 +123,6 @@ const Router = createBrowserRouter([
           </RequireAuth>
         ),
       },
-      {
-        path: 'department',
-        element: (
-          <RequireAuth requiredRole='professor'>
-            <TeacherDepartmentPage />
-          </RequireAuth>
-        ),
-      },
     ],
   },
   {
@@ -215,6 +206,28 @@ const Router = createBrowserRouter([
       {
         path: 'assignments',
         element: <DepartmentHeadDashboard />,
+      },
+      {
+        path: 'my-preferences',
+        element: (
+          <RequireAuth
+            requiredRole='department_head'
+            requireProfessorProfile
+          >
+            <ProfessorPreferenceDashboard />
+          </RequireAuth>
+        ),
+      },
+      {
+        path: 'my-schedules',
+        element: (
+          <RequireAuth
+            requiredRole='department_head'
+            requireProfessorProfile
+          >
+            <TeacherSchedulesPage />
+          </RequireAuth>
+        ),
       },
       {
         // Legacy PR #85 link; the dashboard is the submissions view now.

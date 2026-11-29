@@ -828,7 +828,11 @@ class ScheduleService {
     return data;
   }
 
-  async createSectionSubject(payload: { section: number; subject: number }) {
+  async createSectionSubject(payload: {
+    section: number;
+    subject: number;
+    term?: number | null;
+  }) {
     const data: SectionSubject = await apiJson(
       `${BASE_URL}/api/section-subjects/`,
       {
@@ -987,7 +991,7 @@ class ScheduleService {
   /* ---------- Professor Availability ---------- */
 
   async getProfessorAvailability(): Promise<AvailabilityWindow[]> {
-    const data: AvailabilityWindow[] = await apiJson(
+    const data = await apiAllPages<AvailabilityWindow>(
       `${BASE_URL}/api/professor/availability/`
     );
     return data;

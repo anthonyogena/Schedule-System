@@ -57,6 +57,7 @@ import {
 } from '../../components/ui';
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog';
 import { useToast } from '../../hooks/useToast';
+import { useMe } from '../../hooks/useAuth';
 import DepartmentCreateAssignment from './components/DepartmentCreateAssignment';
 
 type View = 'submissions' | 'modality' | 'assignments' | 'published';
@@ -494,7 +495,15 @@ export default function DepartmentHeadDashboard() {
   const [rejectConfirm, setRejectConfirm] = useState<{
     ids: number[];
     label: string;
+    selfReview?: boolean;
   } | null>(null);
+  const [selfReviewConfirm, setSelfReviewConfirm] = useState<{
+    label: string;
+    onConfirm: () => void;
+  } | null>(null);
+  const { data: me } = useMe({ enabled: true });
+  const isOwnPreference = (pref: ProfessorPreferenceListItem) =>
+    Boolean(me?.professor && pref.professor === me.professor.id);
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -589,29 +598,53 @@ export default function DepartmentHeadDashboard() {
 
   const handlePublishSelected = () => {
     if (selectedIds.length === 0) return;
-    batchMutation.mutate(
-      { preferenceIds: selectedIds, action: 'publish', notes: '' },
-      {
-        onSuccess: (result) => {
-          toast.addToast({
-            type: 'success',
-            title: 'Preferences published',
-            description: `${result.updated} preference${result.updated !== 1 ? 's' : ''} published.`,
-          });
-          refetch();
-          setSelectedIds([]);
+    const selectedPrefs = items
+      .map((item) => item.preference)
+      .filter((pref) => selectedIds.includes(pref.id));
+    const publishSelectedNow = () =>
+      batchMutation.mutate(
+        { preferenceIds: selectedIds, action: 'publish', notes: '' },
+        {
+          onSuccess: (result) => {
+            toast.addToast({
+              type: 'success',
+              title: 'Preferences published',
+              description: `${result.updated} preference${result.updated !== 1 ? 's' : ''} published.`,
+            });
+            refetch();
+            setSelectedIds([]);
+          },
+          onError: () =>
+            toast.addToast({
+              type: 'error',
+              title: 'Could not publish preferences',
+            }),
+        }
+      );
+
+    if (selectedPrefs.some(isOwnPreference)) {
+      setSelfReviewConfirm({
+        label:
+          'One or more selected preferences are your own. They will be marked "Self-approved".',
+        onConfirm: () => {
+          setSelfReviewConfirm(null);
+          publishSelectedNow();
         },
-        onError: () =>
-          toast.addToast({ type: 'error', title: 'Could not publish preferences' }),
-      }
-    );
+      });
+      return;
+    }
+    publishSelectedNow();
   };
 
   const handleRejectSelected = () => {
     if (selectedIds.length === 0) return;
+    const selectedPrefs = items
+      .map((item) => item.preference)
+      .filter((pref) => selectedIds.includes(pref.id));
     setRejectConfirm({
       ids: selectedIds,
       label: `${selectedIds.length} selected preference${selectedIds.length !== 1 ? 's' : ''}`,
+      selfReview: selectedPrefs.some(isOwnPreference),
     });
   };
 
@@ -640,18 +673,34 @@ export default function DepartmentHeadDashboard() {
   };
 
   const handleQuickPublish = (pref: ProfessorPreferenceListItem) => {
-    publishMutation.mutate(
-      { id: pref.id, action: 'publish', notes: '' },
-      {
-        onSuccess: () => {
-          toast.addToast({ type: 'success', title: 'Preference published' });
-          setSelectedIds((prev) => prev.filter((id) => id !== pref.id));
-          refetch();
+    const publishNow = () =>
+      publishMutation.mutate(
+        { id: pref.id, action: 'publish', notes: '' },
+        {
+          onSuccess: () => {
+            toast.addToast({ type: 'success', title: 'Preference published' });
+            setSelectedIds((prev) => prev.filter((id) => id !== pref.id));
+            refetch();
+          },
+          onError: () =>
+            toast.addToast({
+              type: 'error',
+              title: 'Could not publish preference',
+            }),
+        }
+      );
+
+    if (isOwnPreference(pref)) {
+      setSelfReviewConfirm({
+        label: `You are publishing your own ${pref.subject_code} preference. It will be marked "Self-approved".`,
+        onConfirm: () => {
+          setSelfReviewConfirm(null);
+          publishNow();
         },
-        onError: () =>
-          toast.addToast({ type: 'error', title: 'Could not publish preference' }),
-      }
-    );
+      });
+      return;
+    }
+    publishNow();
   };
 
   const handleOpenReview = (pref: ProfessorPreferenceListItem) => {
@@ -899,7 +948,16 @@ export default function DepartmentHeadDashboard() {
                               className='h-4 w-4 rounded border-border-control accent-apple-green-600'
                             />
                           </TD>
-                          <TD className='font-medium'>{pref.professor_name}</TD>
+                          <TD className='font-medium'>
+                            <span className='flex items-center gap-1.5'>
+                              {pref.professor_name}
+                              {isOwnPreference(pref) && (
+                                <Badge tone='warning' size='sm'>
+                                  Your preference
+                                </Badge>
+                              )}
+                            </span>
+                          </TD>
                           <TD>
                             <div className='font-medium text-text-primary'>
                               {pref.subject_code} · {pref.subject_title}
@@ -957,6 +1015,7 @@ export default function DepartmentHeadDashboard() {
                                       setRejectConfirm({
                                         ids: [pref.id],
                                         label: `${pref.professor_name}'s ${pref.subject_code} preference`,
+                                        selfReview: isOwnPreference(pref),
                                       })
                                     }
                                     disabled={batchMutation.isPending}
@@ -1007,6 +1066,12 @@ export default function DepartmentHeadDashboard() {
       >
         {reviewPreference && (
           <div className='space-y-5'>
+            {isOwnPreference(reviewPreference) && (
+              <Alert tone='warning' title='Your own preference'>
+                Publishing or rejecting this preference will be recorded as
+                &quot;Self-approved&quot; in the review notes.
+              </Alert>
+            )}
             <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
               <div>
                 <p className='text-caption text-text-tertiary'>Professor</p>
@@ -1141,9 +1206,22 @@ export default function DepartmentHeadDashboard() {
       </Modal>
 
       <ConfirmDialog
+        isOpen={Boolean(selfReviewConfirm)}
+        title='Self-review'
+        message={selfReviewConfirm?.label ?? ''}
+        confirmText='Continue'
+        onCancel={() => setSelfReviewConfirm(null)}
+        onConfirm={() => selfReviewConfirm?.onConfirm()}
+      />
+
+      <ConfirmDialog
         isOpen={Boolean(rejectConfirm)}
         title='Reject preferences'
-        message={`Reject ${rejectConfirm?.label ?? ''}? The professor will be able to revise and resubmit.`}
+        message={`Reject ${rejectConfirm?.label ?? ''}? The professor will be able to revise and resubmit.${
+          rejectConfirm?.selfReview
+            ? ' This includes your own preference and will be recorded as "Self-approved".'
+            : ''
+        }`}
         confirmText='Reject'
         onCancel={() => setRejectConfirm(null)}
         onConfirm={confirmReject}

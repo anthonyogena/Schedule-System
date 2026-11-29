@@ -109,18 +109,31 @@ class SectionSubject(models.Model):
         on_delete=models.CASCADE,
         related_name="section_requirements",
     )
+    term = models.ForeignKey(
+        "timetable.AcademicTerm",
+        on_delete=models.CASCADE,
+        related_name="section_subjects",
+        null=True,
+        blank=True,
+    )
 
     class Meta:
         ordering = ["section_id", "subject__code"]
         constraints = [
             models.UniqueConstraint(
+                fields=["section", "subject", "term"],
+                name="unique_section_subject_term",
+            ),
+            models.UniqueConstraint(
                 fields=["section", "subject"],
-                name="unique_section_subject",
-            )
+                condition=models.Q(term__isnull=True),
+                name="unique_section_subject_global",
+            ),
         ]
 
     def __str__(self):
-        return f"{self.section} - {self.subject}"
+        term = f" ({self.term})" if self.term_id else ""
+        return f"{self.section} - {self.subject}{term}"
 
 
 class Department(models.Model):

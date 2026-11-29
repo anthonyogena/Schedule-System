@@ -224,4 +224,5 @@ class SectionSubjectSerializer(serializers.ModelSerializer):
             "subject",
             "subject_code",
             "subject_title",
+            "term",
         ]

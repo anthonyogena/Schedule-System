@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, time
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
@@ -8,7 +8,13 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from catalog.models import Department, Section, Subject
-from timetable.models import AcademicTerm, Assignment
+from timetable.models import (
+    AcademicTerm,
+    Assignment,
+    AvailabilityWindow,
+    ScheduleRun,
+    ScheduledClass,
+)
 
 from .models import (
     PasswordResetToken,
@@ -292,6 +298,220 @@ class UserRoleTests(APITestCase):
         self.assertIsNone(response.data["department"])
 
 
+class TeachingDepartmentHeadTests(APITestCase):
+    """A department head who also holds a Professors profile keeps both roles."""
+
+    def setUp(self):
+        cache.clear()
+        self.term = AcademicTerm.objects.create(
+            year=2026,
+            semester=1,
+            start_date=date(2026, 8, 1),
+            end_date=date(2026, 12, 20),
+            is_active=True,
+        )
+        self.head = User.objects.create_user(
+            username="teachinghead",
+            email="teachinghead@example.com",
+            password="pass12345",
+        )
+        self.dept = Department.objects.create(name="Teaching Dept", head=self.head)
+        self.prof = Professors.objects.create(
+            user=self.head, department=self.dept
+        )
+        self.subject = Subject.objects.create(
+            code="COSC 50", title="Algorithms", units=3
+        )
+        self.section = Section.objects.create(
+            name="BSCS 1-A", headcount=40, program="BSCS", term=self.term
+        )
+        self.client.force_authenticate(user=self.head)
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_can_create_and_list_own_preferences(self):
+        create = self.client.post(
+            reverse("professor-preference-list"),
+            {
+                "subject": self.subject.id,
+                "section": None,
+                "meetings": [{"mode": "sync", "duration_slots": 2}],
+            },
+            format="json",
+        )
+        self.assertEqual(create.status_code, 201, create.data)
+        self.assertEqual(create.data["professor"], self.prof.id)
+
+        listed = self.client.get(reverse("professor-preference-list"))
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(len(listed.data["results"]), 1)
+
+    def test_duplicate_preference_returns_400_detail(self):
+        payload = {
+            "subject": self.subject.id,
+            "section": None,
+            "meetings": [{"mode": "sync", "duration_slots": 2}],
+        }
+        first = self.client.post(
+            reverse("professor-preference-list"), payload, format="json"
+        )
+        self.assertEqual(first.status_code, 201, first.data)
+
+        second = self.client.post(
+            reverse("professor-preference-list"), payload, format="json"
+        )
+        self.assertEqual(second.status_code, 400)
+        self.assertIn("already exists", str(second.data))
+
+    def test_plain_professor_can_create_preference_without_term(self):
+        plain_user = User.objects.create_user(
+            username="plainpref", password="pass12345"
+        )
+        plain_prof = Professors.objects.create(
+            user=plain_user, department=self.dept
+        )
+        self.client.force_authenticate(user=plain_user)
+
+        response = self.client.post(
+            reverse("professor-preference-list"),
+            {
+                "subject": self.subject.id,
+                "section": None,
+                "meetings": [{"mode": "sync", "duration_slots": 2}],
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["professor"], plain_prof.id)
+        self.assertEqual(response.data["term"], self.term.id)
+
+    def test_personal_schedule_is_not_department_wide(self):
+        other_user = User.objects.create_user(
+            username="otherprof", password="pass12345"
+        )
+        other_prof = Professors.objects.create(
+            user=other_user, department=self.dept
+        )
+        run = ScheduleRun.objects.create(
+            algorithm="greedy",
+            status=ScheduleRun.Status.FEASIBLE,
+            term=self.term,
+        )
+        mine = Assignment.objects.create(
+            prof=self.prof,
+            subject=self.subject,
+            section=self.section,
+            term=self.term,
+        )
+        theirs = Assignment.objects.create(
+            prof=other_prof,
+            subject=self.subject,
+            section=self.section,
+            term=self.term,
+        )
+        my_class = ScheduledClass.objects.create(
+            run=run,
+            assignment=mine,
+            day=0,
+            start_time=time(8, 0),
+            duration_slots=2,
+            term=self.term,
+        )
+        ScheduledClass.objects.create(
+            run=run,
+            assignment=theirs,
+            day=0,
+            start_time=time(10, 0),
+            duration_slots=2,
+            term=self.term,
+        )
+
+        response = self.client.get(reverse("schedule-my"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([row["id"] for row in response.data], [my_class.id])
+
+    def test_teaching_head_can_delete_own_availability(self):
+        window = AvailabilityWindow.objects.create(
+            prof=self.prof,
+            day=1,
+            start_time=time(8, 0),
+            end_time=time(12, 0),
+        )
+        response = self.client.delete(
+            f"/api/professor/availability/{window.pk}/"
+        )
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(
+            AvailabilityWindow.objects.filter(pk=window.pk).exists()
+        )
+
+    def test_self_publish_prefixes_review_notes(self):
+        pref = ProfessorPreference.objects.create(
+            professor=self.prof,
+            subject=self.subject,
+            term=self.term,
+            status="submitted",
+            meetings=[{"mode": "sync", "duration_slots": 2}],
+        )
+
+        response = self.client.post(
+            reverse("department-head-publish", args=[pref.id]),
+            {"action": "publish", "notes": "ok"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        pref.refresh_from_db()
+        self.assertEqual(pref.review_notes, "Self-approved: ok")
+        self.assertEqual(pref.reviewed_by, self.head)
+
+    def test_self_batch_publish_prefixes_review_notes(self):
+        pref = ProfessorPreference.objects.create(
+            professor=self.prof,
+            subject=self.subject,
+            term=self.term,
+            status="submitted",
+            meetings=[{"mode": "sync", "duration_slots": 2}],
+        )
+
+        response = self.client.post(
+            reverse("department-head-batch-publish"),
+            {"preference_ids": [pref.id], "action": "publish", "notes": ""},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        pref.refresh_from_db()
+        self.assertEqual(pref.review_notes, "Self-approved: ")
+
+    def test_other_professor_notes_are_not_prefixed(self):
+        other_user = User.objects.create_user(
+            username="notself", password="pass12345"
+        )
+        other_prof = Professors.objects.create(
+            user=other_user, department=self.dept
+        )
+        pref = ProfessorPreference.objects.create(
+            professor=other_prof,
+            subject=self.subject,
+            term=self.term,
+            status="submitted",
+            meetings=[{"mode": "sync", "duration_slots": 2}],
+        )
+
+        response = self.client.post(
+            reverse("department-head-publish", args=[pref.id]),
+            {"action": "publish", "notes": "ok"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        pref.refresh_from_db()
+        self.assertEqual(pref.review_notes, "ok")
+
+
 class ProfessorsViewSetFilterTests(APITestCase):
     def setUp(self):
         self.dept_a = Department.objects.create(name="Dept A")
@@ -509,6 +729,7 @@ class ProfessorPreferenceNullSectionTests(APITestCase):
             semester=1,
             start_date=date(2027, 1, 1),
             end_date=date(2027, 5, 1),
+            is_active=True,
         )
         self.pref = ProfessorPreference.objects.create(
             professor=self.prof,

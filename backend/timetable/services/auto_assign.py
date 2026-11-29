@@ -264,6 +264,7 @@ def auto_assign_professors(term, replace_auto=False, department=None):
     requirements = (
         SectionSubject.objects.filter(
             Q(section__term=term) | Q(section__term__isnull=True),
+            Q(term=term) | Q(term__isnull=True),
             section__is_active=True,
             subject__is_active=True,
         )
@@ -290,9 +291,11 @@ def auto_assign_professors(term, replace_auto=False, department=None):
     unassigned = []
 
     for requirement in requirements:
-        if not is_subject_eligible(
+        if requirement.term_id != term.id and not is_subject_eligible(
             requirement.section.program, requirement.subject.code
         ):
+            # Term-scoped links come from the curriculum, which is authoritative;
+            # global legacy links still respect the program/prefix guard.
             continue
 
         key = (requirement.section_id, requirement.subject_id)

@@ -163,8 +163,17 @@ class AvailabilityWindowSerializer(serializers.ModelSerializer):
             "end_time",
             "is_preferred",
         ]
+        # The professor-scoped endpoint injects the owner in perform_create.
+        extra_kwargs = {"prof": {"required": False}}
 
     def validate(self, attrs):
+        prof = attrs.get("prof", getattr(self.instance, "prof", None))
+        if prof is None:
+            user = getattr(self.context.get("request"), "user", None)
+            if user is None or not hasattr(user, "prof"):
+                raise serializers.ValidationError(
+                    {"prof": "This field is required."}
+                )
         start = attrs.get("start_time", getattr(self.instance, "start_time", None))
         end = attrs.get("end_time", getattr(self.instance, "end_time", None))
         if start is not None and end is not None and start >= end:

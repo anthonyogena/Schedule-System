@@ -6,6 +6,7 @@ import type {
 } from '../types/Types';
 import { scheduleService } from '../services/Schedule.service';
 import { generateManagementService } from '../services/GenerateManagementService';
+import { invalidateScheduleData } from './Schedule.hooks';
 
 export function useTeachers(opts?: { enabled?: boolean }) {
   return useQuery({
@@ -76,11 +77,11 @@ export function useGenerateSchedule() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    mutationKey: ['generate-schedule'],
     mutationFn: (payload: GenerateSchedulePayload) =>
       scheduleService.generateSchedule(payload),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['registrar-all-schedules'] });
-      queryClient.invalidateQueries({ queryKey: ['registrar-all-assignments'] });
+    onSettled: () => {
+      invalidateScheduleData(queryClient);
     },
   });
 }

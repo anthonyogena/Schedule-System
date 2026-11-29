@@ -75,6 +75,7 @@ type PreviewTab =
   | 'Subjects'
   | 'SectionsRooms'
   | 'Assignments'
+  | 'Curriculum'
   | 'Errors';
 
 type PreviewFilter = 'all' | 'create' | 'update' | 'error';
@@ -629,6 +630,8 @@ export default function RegistrarScheduleManagementPage() {
         );
       case 'Assignments':
         return sheetItems.filter(({ sheet }) => sheet === 'Assignments');
+      case 'Curriculum':
+        return sheetItems.filter(({ sheet }) => sheet === 'Curriculum');
       case 'Errors':
         return sheetItems.filter(({ item }) => item.action === 'error');
       default:
@@ -1093,6 +1096,13 @@ export default function RegistrarScheduleManagementPage() {
                       ({ sheet }) => sheet === 'Assignments'
                     ).length,
                   },
+                  {
+                    value: 'Curriculum',
+                    label: 'Curriculum',
+                    count: sheetItems.filter(
+                      ({ sheet }) => sheet === 'Curriculum'
+                    ).length,
+                  },
                   ...(errorRowCount > 0
                     ? [
                         {
@@ -1118,8 +1128,8 @@ export default function RegistrarScheduleManagementPage() {
                 ]}
               />
 
-              <div className='max-h-72 overflow-y-auto rounded-control border border-border'>
-                <table className='w-full border-collapse text-caption'>
+              <div className='max-h-72 overflow-x-auto overflow-y-auto rounded-control border border-border'>
+                <table className='w-full min-w-[560px] border-collapse text-caption'>
                   <thead>
                     <tr className='sticky top-0 z-10 border-b border-border bg-surface'>
                       {previewTab === 'Errors' ? (

@@ -29,6 +29,27 @@ export function timeToHours(time: string): number {
   return parsedHours + parsedMinutes / 60;
 }
 
+export function timetableRange(
+  slots: TimetableSlot[],
+  minStartHour = TIMETABLE_START_HOUR,
+  minEndHour = 20
+): { startHour: number; endHour: number } {
+  let startHour = minStartHour;
+  let endHour = Math.max(minEndHour, minStartHour + 1);
+
+  for (const slot of slots) {
+    const start = timeToHours(slot.start_time);
+    const end = slot.end_time ? timeToHours(slot.end_time) : start + 2;
+    startHour = Math.min(startHour, Math.floor(start));
+    endHour = Math.max(endHour, Math.ceil(end));
+  }
+
+  return {
+    startHour: Math.max(0, startHour),
+    endHour: Math.min(23, Math.max(startHour + 1, endHour)),
+  };
+}
+
 export function formatHour(hour: number): string {
   const whole = Math.floor(hour);
   const minutes = Math.round((hour - whole) * 60);

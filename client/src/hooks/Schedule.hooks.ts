@@ -26,9 +26,27 @@ function invalidateTermDependents(
   }
 }
 
+export function invalidateScheduleData(
+  queryClient: ReturnType<typeof useQueryClient>
+) {
+  for (const key of [
+    'registrar-all-schedules',
+    'registrar-all-assignments',
+    'schedules',
+    'all-schedules',
+    'schedule-runs',
+    'all-assignments',
+    'course-assignments',
+    'professor-profile',
+  ]) {
+    queryClient.invalidateQueries({ queryKey: [key] });
+  }
+}
+
 export function useSchedules(opts?: {
   teacherId?: number;
   departmentId?: number | null;
+  poll?: boolean;
   enabled?: boolean;
 }) {
   const teacherId = opts?.teacherId;
@@ -38,6 +56,7 @@ export function useSchedules(opts?: {
     queryKey: ['schedules', teacherId, departmentId ?? null],
     queryFn: () => scheduleService.getSchedules(teacherId, departmentId),
     enabled: opts?.enabled ?? true,
+    refetchInterval: opts?.poll ? 3000 : false,
   });
 }
 
@@ -247,21 +266,27 @@ export function useAllAssignments(opts?: {
   });
 }
 
-export function useAllSchedules(opts?: { termId?: number | null; enabled?: boolean }) {
+export function useAllSchedules(opts?: {
+  termId?: number | null;
+  poll?: boolean;
+  enabled?: boolean;
+}) {
   const termId = opts?.termId ?? undefined;
 
   return useQuery({
     queryKey: ['all-schedules', termId],
     queryFn: () => scheduleService.getAllSchedules(termId),
     enabled: opts?.enabled ?? true,
+    refetchInterval: opts?.poll ? 3000 : false,
   });
 }
 
-export function useScheduleRuns(opts?: { enabled?: boolean }) {
+export function useScheduleRuns(opts?: { poll?: boolean; enabled?: boolean }) {
   return useQuery({
     queryKey: ['schedule-runs'],
     queryFn: () => scheduleService.getScheduleRuns(),
     enabled: opts?.enabled ?? true,
+    refetchInterval: opts?.poll ? 3000 : false,
   });
 }
 
@@ -441,11 +466,11 @@ export function useGenerateSchedule() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    mutationKey: ['generate-schedule'],
     mutationFn: (payload: GenerateSchedulePayload) =>
       scheduleService.generateSchedule(payload),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['registrar-all-schedules'] });
-      queryClient.invalidateQueries({ queryKey: ['registrar-all-assignments'] });
+    onSettled: () => {
+      invalidateScheduleData(queryClient);
     },
   });
 }
@@ -831,8 +856,11 @@ export function useSectionSubjects(sectionId?: number) {
 export function useCreateSectionSubject() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { section: number; subject: number }) =>
-      scheduleService.createSectionSubject(payload),
+    mutationFn: (payload: {
+      section: number;
+      subject: number;
+      term?: number | null;
+    }) => scheduleService.createSectionSubject(payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['section-subjects'] });
     },

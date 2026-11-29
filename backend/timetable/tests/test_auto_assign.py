@@ -80,8 +80,10 @@ def make_section(name, program, term=None, is_active=True, headcount=40):
     )
 
 
-def require(section, subject):
-    return SectionSubject.objects.create(section=section, subject=subject)
+def require(section, subject, term=None):
+    return SectionSubject.objects.create(
+        section=section, subject=subject, term=term
+    )
 
 
 def qualify(professor, subject, is_preferred=False):
@@ -428,6 +430,45 @@ class AutoAssignServiceTests(TestCase):
         result = auto_assign_professors(self.term)
 
         self.assertEqual(result["created"], 1)
+
+    def test_term_scoped_gned_link_does_not_leak_into_next_semester(self):
+        second = make_term(year=2026, semester=2)
+        section = make_section("BSCS 1-A", "BSCS", term=None)
+        gned = make_subject("GNED 01", semester=None)
+        require(section, gned, term=self.term)
+        qualify(make_professor(self.dept, "prof_gned_scope"), gned)
+
+        first = auto_assign_professors(self.term)
+        self.assertEqual(first["created"], 1)
+
+        Assignment.objects.all().delete()
+        second_result = auto_assign_professors(second)
+
+        self.assertEqual(second_result["requirements"], 0)
+        self.assertEqual(second_result["created"], 0)
+
+    def test_term_scoped_curriculum_elective_bypasses_prefix_guard(self):
+        section = make_section("BSCS 1-A", "BSCS", term=None)
+        elective = make_subject("BMGT 21")
+        require(section, elective, term=self.term)
+        qualify(make_professor(self.dept, "prof_elective"), elective)
+
+        result = auto_assign_professors(self.term)
+
+        self.assertEqual(result["created"], 1)
+        self.assertEqual(
+            Assignment.objects.get().subject, elective
+        )
+
+    def test_global_link_still_respects_prefix_guard(self):
+        section = make_section("BSCS 1-A", "BSCS", term=None)
+        elective = make_subject("BMGT 21")
+        require(section, elective, term=None)
+        qualify(make_professor(self.dept, "prof_global_elective"), elective)
+
+        result = auto_assign_professors(self.term)
+
+        self.assertEqual(result["created"], 0)
 
     def test_department_scope_limits_sections_and_professors(self):
         other_dept = make_department("Department of Hospitality Management")

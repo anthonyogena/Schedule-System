@@ -3,6 +3,8 @@
 from collections import defaultdict
 from typing import Dict, List, Any
 
+from django.db.models import Q
+
 from catalog.models import Room, Section, Subject
 from timetable.models import (
     AcademicTerm, Assignment, AvailabilityWindow, MeetingSlot, Professors
@@ -97,7 +99,8 @@ def _get_section_requirements(term: AcademicTerm) -> List[Dict[str, Any]]:
     
     requirements = []
     section_subjects = SectionSubject.objects.filter(
-        section__term=term,
+        Q(section__term=term) | Q(section__term__isnull=True),
+        Q(term=term) | Q(term__isnull=True),
         section__is_active=True,
         subject__is_active=True,
     ).select_related('section', 'subject')
