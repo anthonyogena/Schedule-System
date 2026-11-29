@@ -266,6 +266,7 @@ function ModalityPanel({
               <SelectField
                 id='modality-department'
                 label='Department'
+                className='appearance-none'
                 value={String(selectedDeptId ?? effectiveDeptId ?? '')}
                 onChange={(e) => onSelectDept(Number(e.target.value) || null)}
               >

@@ -347,6 +347,54 @@ class TeachingDepartmentHeadTests(APITestCase):
         self.assertEqual(listed.status_code, 200)
         self.assertEqual(len(listed.data["results"]), 1)
 
+    def test_submitted_or_published_preferences_cannot_be_modified(self):
+        payload = {
+            "subject": self.subject.id,
+            "section": None,
+            "meetings": [{"mode": "sync", "duration_slots": 2}],
+        }
+        created = self.client.post(
+            reverse("professor-preference-list"), payload, format="json"
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        pref_id = created.data["id"]
+
+        submitted = self.client.post(
+            reverse("professor-preference-submit", args=[pref_id])
+        )
+        self.assertEqual(submitted.status_code, 200, submitted.data)
+
+        patch = self.client.patch(
+            reverse("professor-preference-detail", args=[pref_id]),
+            {"subject": self.subject.id},
+            format="json",
+        )
+        self.assertEqual(patch.status_code, 400)
+        self.assertIn("cannot be modified", str(patch.data))
+
+        published = self.client.post(
+            reverse("department-head-publish", args=[pref_id]),
+            {"action": "publish"},
+            format="json",
+        )
+        self.assertEqual(published.status_code, 200, published.data)
+
+        patch_published = self.client.patch(
+            reverse("professor-preference-detail", args=[pref_id]),
+            {"subject": self.subject.id},
+            format="json",
+        )
+        self.assertEqual(patch_published.status_code, 400)
+        self.assertIn("cannot be modified", str(patch_published.data))
+
+        deleted = self.client.delete(
+            reverse("professor-preference-detail", args=[pref_id])
+        )
+        self.assertEqual(deleted.status_code, 400)
+        self.assertTrue(
+            ProfessorPreference.objects.filter(pk=pref_id).exists()
+        )
+
     def test_preference_meeting_time_range_is_validated(self):
         response = self.client.post(
             reverse("professor-preference-list"),

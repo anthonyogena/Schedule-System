@@ -373,6 +373,20 @@ class ProfessorPreferenceViewSet(viewsets.ModelViewSet):
             return ProfessorPreferenceListSerializer
         return ProfessorPreferenceSerializer
 
+    def _ensure_editable(self, preference):
+        if preference.status not in ("draft", "rejected"):
+            raise serializers.ValidationError(
+                "Submitted or published preferences cannot be modified."
+            )
+
+    def perform_update(self, serializer):
+        self._ensure_editable(serializer.instance)
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        self._ensure_editable(instance)
+        instance.delete()
+
     def perform_create(self, serializer):
         from django.db import IntegrityError, transaction
 

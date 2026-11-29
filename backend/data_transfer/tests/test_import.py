@@ -2329,18 +2329,16 @@ class CurriculumImportTests(ImportTestCase):
             )
         )
 
-    def test_missing_program_year_is_rejected(self):
+    def test_missing_program_year_is_skipped(self):
         self.auth(self.reg_token)
         response = self.client.post(
             self.url_preview,
             {"file": self._curriculum_xlsx([["BSIT", 4, 1, "CS101"]])},
             format="multipart",
         )
-        self.assertEqual(response.status_code, 400)
-        self.assertTrue(
-            any(
-                error["sheet"] == "Curriculum"
-                and error["field"] == "program"
-                for error in response.data["errors"]
-            )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            response.data["preview_items"]["Curriculum"][0]["action"],
+            "skip",
         )
+        self.assertEqual(response.data["summary"]["skipped"], 1)
