@@ -120,7 +120,11 @@ export async function apiJson<T>(input: RequestInfo | URL, init?: RequestInit): 
     let detail = `HTTP ${response.status}`;
     try {
       const body = await response.json();
-      detail = body.detail || body.error || JSON.stringify(body);
+      if (Array.isArray(body)) {
+        detail = body.map((item) => String(item)).join(', ') || detail;
+      } else {
+        detail = body.detail || body.error || JSON.stringify(body);
+      }
     } catch {
       // ignore parse errors; use status text
       detail = response.statusText || detail;

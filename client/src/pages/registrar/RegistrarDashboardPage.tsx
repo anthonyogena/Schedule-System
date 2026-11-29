@@ -500,7 +500,7 @@ export default function RegistrarDashboardPage() {
               <label className='block text-body-sm font-medium mb-1'>Time Limit (seconds)</label>
               <input
                 type='number'
-                value={30}
+                defaultValue={30}
                 min={5}
                 max={300}
                 className='w-full p-3 border border-border-control rounded-control text-text-primary bg-surface focus:outline-none focus:ring-2 focus:ring-apple-green-400'

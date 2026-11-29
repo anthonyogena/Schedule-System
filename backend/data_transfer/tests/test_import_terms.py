@@ -404,6 +404,21 @@ class CurriculumEndToEndTests(APITestCase):
             ).exists()
         )
 
+    def test_reimport_same_catalog_creates_curriculum_links(self):
+        first = self._run_import("COSC 50", self.term_first, False)
+        self.assertTrue(first["committed"])
+
+        second = self._run_import("COSC 50", self.term_first, True)
+        self.assertTrue(second["committed"], second.get("errors"))
+
+        subject = Subject.objects.get(code="COSC 50")
+        self.assertEqual(
+            SectionSubject.objects.filter(
+                subject=subject, term=self.term_first
+            ).count(),
+            1,
+        )
+
     def test_gned_link_does_not_leak_into_second_semester(self):
         self._run_import("GNED 01", self.term_first, False)
         subject = Subject.objects.get(code="GNED 01")
