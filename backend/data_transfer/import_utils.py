@@ -1338,15 +1338,11 @@ class ImportProcessor:
                 code = str(row.get("subject_code") or "").strip()
                 key = code.casefold()
                 if program and year and (program, year) not in known_program_years:
-                    result.valid = False
-                    result.errors.append(
-                        ImportError(
-                            "Curriculum",
-                            row_num,
-                            "program",
-                            f"No active sections found for program "
-                            f"'{program}' year {year}",
-                        )
+                    # No hard failure: the row is skipped at commit time so a
+                    # partial curriculum (e.g. sections imported before a
+                    # year-level backfill) cannot block the whole import.
+                    result.summary["skipped"] = (
+                        result.summary.get("skipped", 0) + 1
                     )
                 if code and key not in known_codes:
                     result.valid = False
@@ -1643,7 +1639,9 @@ class ImportProcessor:
                         == year
                     )
                     total += workbook_total
-                    if subject is None or total == 0:
+                    if total == 0:
+                        action = "skip"
+                    elif subject is None:
                         action = "error"
                     else:
                         existing = SectionSubject.objects.filter(
@@ -1793,6 +1791,19 @@ class ImportProcessor:
         self._record(manifest, model, obj, created, before)
         return obj, created
 
+    def _with_natural_pk(self, model, field: str, value: Any, row: dict) -> dict:
+        """Resolve a blank-id catalog row to its existing natural key.
+
+        Keeps re-imports of the same workbook updating existing Rooms/Subjects
+        /Sections instead of raising IntegrityError on the unique constraint.
+        """
+        if value in (None, ""):
+            return row
+        existing = model.objects.filter(**{f"{field}__iexact": str(value)}).first()
+        if existing is not None:
+            return {**row, "id": existing.pk}
+        return row
+
     def commit(
         self,
         preview_token: str,
@@ -1907,8 +1918,13 @@ class ImportProcessor:
                     for dept in all_departments
                 }
 
-                # Rooms
+                # Rooms. A blank id that matches an existing name
+                # case-insensitively updates that row (re-imports of the same
+                # workbook must not create duplicate catalog rows).
                 for row in parsed_data.get("Rooms", []):
+                    row = self._with_natural_pk(
+                        Room, "name", row.get("name"), row
+                    )
                     defaults = {
                         "name": row["name"],
                         "capacity": parse_int(row["capacity"]),
@@ -1930,8 +1946,11 @@ class ImportProcessor:
                     else:
                         result.summary["updates"] += 1
 
-                # Subjects
+                # Subjects. Natural key: unique code (case-insensitive).
                 for row in parsed_data.get("Subjects", []):
+                    row = self._with_natural_pk(
+                        Subject, "code", row.get("code"), row
+                    )
                     subject_defaults = {
                         "code": row["code"],
                         "title": row["title"],
@@ -1951,8 +1970,11 @@ class ImportProcessor:
                     else:
                         result.summary["updates"] += 1
 
-                # Sections
+                # Sections. Natural key: unique name (case-insensitive).
                 for row in parsed_data.get("Sections", []):
+                    row = self._with_natural_pk(
+                        Section, "name", row.get("name"), row
+                    )
                     obj, created = self._upsert(
                         manifest,
                         Section,
@@ -2012,11 +2034,12 @@ class ImportProcessor:
                             Q(term=resolved_term) | Q(term__isnull=True)
                         )
                         if not sections.exists():
-                            raise ValueError(
-                                f"No active sections for program "
-                                f"'{row.get('program')}' year "
-                                f"{row.get('year_level')}"
+                            # Skip instead of failing the whole import; the
+                            # year-level backfill plus a re-import fills these.
+                            result.summary["skipped"] = (
+                                result.summary.get("skipped", 0) + 1
                             )
+                            continue
                         for section in sections:
                             obj, created = self._upsert(
                                 manifest,

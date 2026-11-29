@@ -940,7 +940,7 @@ export default function RegistrarMasterDataPage() {
                                 String(row.name ?? 'term')
                               );
                             }}
-                            className='rounded border border-border bg-surface-secondary px-2 py-1 text-[10px] font-medium text-text-secondary transition hover:bg-apple-green-50 hover:text-apple-green-700 disabled:cursor-not-allowed disabled:opacity-50'
+                            className='whitespace-nowrap rounded border border-border bg-surface-secondary px-2 py-1 text-[10px] font-medium text-text-secondary transition hover:bg-apple-green-50 hover:text-apple-green-700 disabled:cursor-not-allowed disabled:opacity-50'
                           >
                             {row.is_active ? 'Active' : 'Set Active'}
                           </button>
