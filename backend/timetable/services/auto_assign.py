@@ -111,6 +111,104 @@ def _weekly_cap(professor):
     return hours * 5
 
 
+def _availability_hours_by_professor():
+    """Sum of non-overlapping weekly window hours per professor."""
+    per_professor = {}
+    rows = AvailabilityWindow.objects.values_list(
+        "prof_id", "day", "start_time", "end_time"
+    )
+    for prof_id, day, start, end in rows:
+        start_minutes = start.hour * 60 + start.minute
+        end_minutes = end.hour * 60 + end.minute
+        if end_minutes <= start_minutes:
+            continue
+        per_professor.setdefault(prof_id, {}).setdefault(day, []).append(
+            (start_minutes, end_minutes)
+        )
+
+    totals = {}
+    longest = {}
+    for prof_id, days in per_professor.items():
+        total_minutes = 0
+        max_minutes = 0
+        for intervals in days.values():
+            intervals.sort()
+            merged_start, merged_end = intervals[0]
+            for start, end in intervals[1:]:
+                if start <= merged_end:
+                    merged_end = max(merged_end, end)
+                else:
+                    length = merged_end - merged_start
+                    total_minutes += length
+                    max_minutes = max(max_minutes, length)
+                    merged_start, merged_end = start, end
+            length = merged_end - merged_start
+            total_minutes += length
+            max_minutes = max(max_minutes, length)
+        totals[prof_id] = total_minutes / 60
+        longest[prof_id] = max_minutes / 60
+    return totals, longest
+
+
+def _effective_cap(professor, availability_hours):
+    cap = _weekly_cap(professor)
+    available = availability_hours.get(professor.id)
+    if available is not None:
+        cap = min(cap, available)
+    return cap
+
+
+def _availability_ledger():
+    """Mutable per-professor window list used to reserve slot capacity."""
+    per_professor = {}
+    rows = AvailabilityWindow.objects.values_list(
+        "prof_id",
+        "day",
+        "start_time",
+        "end_time",
+        "prof__max_daily_hours",
+    )
+    for prof_id, day, start, end, max_daily_hours in rows:
+        start_minutes = start.hour * 60 + start.minute
+        end_minutes = end.hour * 60 + end.minute
+        if end_minutes <= start_minutes:
+            continue
+        daily_cap = (max_daily_hours or 8) * 60
+        end_minutes = min(end_minutes, start_minutes + daily_cap)
+        per_professor.setdefault(prof_id, {}).setdefault(day, []).append(
+            (start_minutes, end_minutes)
+        )
+
+    ledger = {}
+    for prof_id, days in per_professor.items():
+        intervals = []
+        for windows in days.values():
+            windows.sort()
+            merged_start, merged_end = windows[0]
+            for start, end in windows[1:]:
+                if start <= merged_end:
+                    merged_end = max(merged_end, end)
+                else:
+                    intervals.append((merged_start, merged_end))
+                    merged_start, merged_end = start, end
+            intervals.append((merged_start, merged_end))
+        ledger[prof_id] = intervals
+    return ledger
+
+
+def _take_window(ledger, professor_id, needed_hours):
+    """Reserve a window long enough for the class; False when none remains."""
+    windows = ledger.get(professor_id)
+    if windows is None:
+        return True
+    needed_minutes = int(needed_hours * 60)
+    for index, (start, end) in enumerate(windows):
+        if end - start >= needed_minutes:
+            windows[index] = (start + needed_minutes, end)
+            return True
+    return False
+
+
 def _preference_index(term):
     """Return (subject_prefs, section_prefs) for the term.
 
@@ -161,7 +259,17 @@ def _preference_for(preferences, professor_id, subject_id, section_id):
     ) or subject_prefs.get((professor_id, subject_id))
 
 
-def _qualified_professors(requirement, loads, preferences, department=None):
+def _qualified_professors(
+    requirement,
+    loads,
+    preferences,
+    department=None,
+    availability_hours=None,
+    longest_window_hours=None,
+    needed_slot_hours=0,
+):
+    availability_hours = availability_hours or {}
+    longest_window_hours = longest_window_hours or {}
     # Professors without availability windows stay eligible; matching windows
     # only add preference in scoring.
     available_prof_ids = set(
@@ -181,9 +289,15 @@ def _qualified_professors(requirement, loads, preferences, department=None):
     candidates = []
     for qualification in qualifications:
         professor = qualification.professor
-        weekly_cap = _weekly_cap(professor)
+        weekly_cap = _effective_cap(professor, availability_hours)
         assigned_hours = loads.get(professor.id, 0)
         if assigned_hours >= weekly_cap:
+            continue
+        longest_window = longest_window_hours.get(professor.id)
+        if (
+            longest_window is not None
+            and needed_slot_hours > longest_window
+        ):
             continue
         score = _score_professor(
             qualification,
@@ -200,11 +314,21 @@ def _qualified_professors(requirement, loads, preferences, department=None):
     return candidates
 
 
-def _pick_candidate(candidates, loads, needed_hours):
+def _pick_candidate(
+    candidates,
+    loads,
+    needed_hours,
+    availability_hours=None,
+    availability_ledger=None,
+):
+    availability_hours = availability_hours or {}
     for _, _, _, professor in candidates:
-        weekly_cap = _weekly_cap(professor)
+        weekly_cap = _effective_cap(professor, availability_hours)
         if loads.get(professor.id, 0) + needed_hours <= weekly_cap:
-            return professor
+            if availability_ledger is None or _take_window(
+                availability_ledger, professor.id, needed_hours
+            ):
+                return professor
     return None
 
 
@@ -283,6 +407,10 @@ def auto_assign_professors(term, replace_auto=False, department=None):
 
     loads = _term_loads(term)
     preferences = _preference_index(term)
+    availability_hours, longest_window_hours = (
+        _availability_hours_by_professor()
+    )
+    availability_ledger = _availability_ledger()
     requirements = list(requirements)
     total_requirements = len(requirements)
 
@@ -306,9 +434,21 @@ def auto_assign_professors(term, replace_auto=False, department=None):
         lec_hours, lab_hours = _subject_hours(requirement.subject)
         needed_hours = lec_hours + lab_hours
         candidates = _qualified_professors(
-            requirement, loads, preferences, department=department
+            requirement,
+            loads,
+            preferences,
+            department=department,
+            availability_hours=availability_hours,
+            longest_window_hours=longest_window_hours,
+            needed_slot_hours=max(lec_hours, lab_hours),
         )
-        professor = _pick_candidate(candidates, loads, needed_hours)
+        professor = _pick_candidate(
+            candidates,
+            loads,
+            needed_hours,
+            availability_hours,
+            availability_ledger,
+        )
 
         if professor is None:
             unassigned.append(

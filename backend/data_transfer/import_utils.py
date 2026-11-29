@@ -313,13 +313,18 @@ _SEMESTER_ALIASES = {
     "1": 1,
     "1st": 1,
     "first": 1,
+    "first semester": 1,
+    "1st semester": 1,
     "2": 2,
     "2nd": 2,
     "second": 2,
+    "second semester": 2,
+    "2nd semester": 2,
     "3": 3,
     "3rd": 3,
     "third": 3,
     "summer": 3,
+    "summer semester": 3,
 }
 
 

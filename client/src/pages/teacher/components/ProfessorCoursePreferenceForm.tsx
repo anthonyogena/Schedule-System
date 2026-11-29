@@ -151,40 +151,16 @@ function MeetingRow({ meeting, index, onUpdate, onRemove, disabled }: MeetingRow
         />
 
         {meeting.mode !== 'async' && (
-          <>
-            <div className='sm:col-span-2'>
-              <span className='mb-1.5 block text-body-sm font-medium text-text-primary'>
-                Preferred days
-              </span>
-              <DayPicker
-                value={meeting.preferred_days ?? []}
-                onChange={(days) => onUpdate(index, { ...meeting, preferred_days: days })}
-                disabled={disabled}
-              />
-            </div>
-
-            <TextField
-              id={`meeting-start-${index}`}
-              label='Earliest start'
-              type='time'
-              value={meeting.preferred_start ?? ''}
+          <div className='sm:col-span-2'>
+            <span className='mb-1.5 block text-body-sm font-medium text-text-primary'>
+              Preferred days
+            </span>
+            <DayPicker
+              value={meeting.preferred_days ?? []}
+              onChange={(days) => onUpdate(index, { ...meeting, preferred_days: days })}
               disabled={disabled}
-              onChange={(e) =>
-                onUpdate(index, { ...meeting, preferred_start: e.target.value || null })
-              }
             />
-
-            <TextField
-              id={`meeting-end-${index}`}
-              label='Latest end'
-              type='time'
-              value={meeting.preferred_end ?? ''}
-              disabled={disabled}
-              onChange={(e) =>
-                onUpdate(index, { ...meeting, preferred_end: e.target.value || null })
-              }
-            />
-          </>
+          </div>
         )}
       </div>
 
@@ -260,7 +236,14 @@ export default function ProfessorCoursePreferenceForm({
       const created = await createMutation.mutateAsync({
         subject: Number(newSubject),
         section: Number(newSection),
-        meetings: [{ mode: 'sync', duration_slots: 2 }],
+        meetings: [
+          {
+            mode: 'sync',
+            duration_slots: 2,
+            earliest_start: null,
+            latest_end: null,
+          },
+        ],
       });
       setAddOpen(false);
       setExpandedIds((prev) => new Set(prev).add(created.id));
@@ -305,8 +288,13 @@ export default function ProfessorCoursePreferenceForm({
       { id, payload: { meetings } },
       {
         onSuccess: () => onChange?.(),
-        onError: () =>
-          toast.addToast({ type: 'error', title: 'Could not save meeting details' }),
+        onError: (error) =>
+          toast.addToast({
+            type: 'error',
+            title: 'Could not save meeting details',
+            description:
+              error instanceof Error ? error.message : 'Please try again.',
+          }),
       }
     );
   };
@@ -347,6 +335,9 @@ export default function ProfessorCoursePreferenceForm({
     const newMeeting: MeetingPreference = {
       mode: lastMeeting?.mode ?? 'sync',
       duration_slots: lastMeeting?.duration_slots ?? 2,
+      preferred_days: [],
+      earliest_start: null,
+      latest_end: null,
     };
     handleUpdateMeetings(pref.id, [...pref.meetings, newMeeting]);
   };
@@ -558,7 +549,7 @@ export default function ProfessorCoursePreferenceForm({
                           }
                         >
                           {pref.status === 'submitted'
-                            ? 'It is awaiting department head review and can no longer be edited.'
+                            ? 'It is awaiting department head review; meeting times and fields are locked until it is returned.'
                             : pref.status === 'published'
                               ? 'It has been published and is used for schedule generation.'
                               : 'Update the details below and resubmit it for review.'}
@@ -616,6 +607,13 @@ export default function ProfessorCoursePreferenceForm({
                       <Separator />
 
                       <div className='space-y-3'>
+                        {!isEditable && (
+                          <p className='text-caption text-text-tertiary'>
+                            Submitted preferences are locked for review; meeting
+                            times cannot be changed. Rejected preferences can be
+                            edited and resubmitted.
+                          </p>
+                        )}
                         <div className='flex items-center justify-between gap-2'>
                           <h4 className='text-body-sm font-medium text-text-primary'>
                             Meetings

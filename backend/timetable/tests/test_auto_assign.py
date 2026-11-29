@@ -319,6 +319,24 @@ class AutoAssignServiceTests(TestCase):
         self.assertEqual(result["created"], 1)
         self.assertEqual(Assignment.objects.get().prof, submitted)
 
+    def test_available_window_hours_cap_allocation(self):
+        professor = make_professor(self.dept, "prof_window_cap")
+        AvailabilityWindow.objects.create(
+            prof=professor,
+            day=0,
+            start_time=time(8, 0),
+            end_time=time(12, 0),
+        )
+        subject = make_subject("COSC 50", lec_hours=3)
+        qualify(professor, subject)
+        require(make_section("BSCS 1-A", "BSCS"), subject)
+        require(make_section("BSCS 2-A", "BSCS"), subject)
+
+        result = auto_assign_professors(self.term)
+
+        self.assertEqual(result["created"], 1)
+        self.assertEqual(result["unmatched"], 1)
+
     def test_weekly_load_cap_prevents_overflow(self):
         professor = make_professor(
             self.dept, "prof_cap", max_daily_hours=1

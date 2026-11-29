@@ -346,6 +346,64 @@ class CurriculumEndToEndTests(APITestCase):
         self.assertGreater(SectionSubject.objects.count(), 0)
         self.assertGreater(Assignment.objects.count(), 0)
 
+    def test_curriculum_accepts_semester_labels_and_derives_year_level(self):
+        workbook = make_full_workbook(
+            {
+                "Departments": [["id", "name"]],
+                "Rooms": [["id", "name", "capacity"]],
+                "Subjects": [
+                    ["id", "code", "title", "units", "semester"],
+                    ["", "COSC 60", "Data Structures", 3, ""],
+                ],
+                "Sections": [
+                    ["id", "name", "headcount", "program"],
+                    ["", "BSCS 2-A", 40, "BSCS"],
+                ],
+                "Professors": [
+                    [
+                        "id",
+                        "email",
+                        "first_name",
+                        "last_name",
+                        "department_name",
+                        "max_hours",
+                        "max_consecutive",
+                    ]
+                ],
+                "Curriculum": [
+                    ["program", "year_level", "semester", "subject_code"],
+                    ["BSCS", 2, "First Semester", "COSC 60"],
+                ],
+            }
+        )
+        preview = self.client.post(
+            "/api/imports/preview/",
+            {
+                "file": workbook,
+                "academic_term_id": self.term_first.id,
+            },
+            format="multipart",
+        )
+        self.assertEqual(preview.status_code, 200, preview.data)
+        commit = self.client.post(
+            "/api/imports/commit/",
+            {
+                "preview_token": preview.data["preview_token"],
+                "academic_term_id": self.term_first.id,
+            },
+            format="json",
+        )
+        self.assertEqual(commit.status_code, 200, commit.data)
+        section = Section.objects.get(name="BSCS 2-A")
+        self.assertEqual(section.year_level, 2)
+        self.assertTrue(
+            SectionSubject.objects.filter(
+                section=section,
+                subject__code="COSC 60",
+                term=self.term_first,
+            ).exists()
+        )
+
     def test_gned_link_does_not_leak_into_second_semester(self):
         self._run_import("GNED 01", self.term_first, False)
         subject = Subject.objects.get(code="GNED 01")
