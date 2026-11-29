@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Clock3, MapPin } from 'lucide-react';
 import { useSchedules } from '../../hooks/Schedule.hooks';
 import { useMe } from '../../hooks/useAuth';
@@ -13,11 +13,11 @@ import {
 } from '../../components/ui';
 import type { Schedule } from '../../types/Types';
 import {
-  TIMETABLE_START_HOUR,
   formatHour,
   formatTime,
   placementFor,
   timeToHours,
+  timetableRange,
 } from '../../utils/timetableLayout';
 
 const DAYS = [
@@ -29,17 +29,18 @@ const DAYS = [
   { label: 'Saturday', short: 'Sat' },
 ];
 
-const HOURS = Array.from(
-  { length: 12 },
-  (_, index) => TIMETABLE_START_HOUR + index
-);
-
 type DayFilter = 'all' | '0' | '1' | '2' | '3' | '4' | '5';
+
+const isAsynchronous = (schedule: Schedule) =>
+  schedule.room === null ||
+  schedule.mode === 'async' ||
+  schedule.mode_display?.toLowerCase() === 'asynchronous';
 
 export default function TeacherSchedulesPage() {
   const { data: user } = useMe({ enabled: true });
   const teacherId = user?.professor?.id;
   const [dayFilter, setDayFilter] = useState<DayFilter>('all');
+  const gridRef = useRef<HTMLDivElement>(null);
 
   const { data: schedules, isLoading, isError } = useSchedules({
     teacherId,
@@ -71,6 +72,30 @@ export default function TeacherSchedulesPage() {
     [sortedSchedules, dayFilter]
   );
 
+  const synchronousSchedules = useMemo(
+    () => filteredSchedules.filter((schedule) => !isAsynchronous(schedule)),
+    [filteredSchedules]
+  );
+
+  const asynchronousSchedules = useMemo(
+    () => filteredSchedules.filter((schedule) => isAsynchronous(schedule)),
+    [filteredSchedules]
+  );
+
+  const { startHour, endHour } = useMemo(
+    () => timetableRange(synchronousSchedules),
+    [synchronousSchedules]
+  );
+
+  const hours = useMemo(
+    () =>
+      Array.from(
+        { length: endHour - startHour + 1 },
+        (_, index) => startHour + index
+      ),
+    [startHour, endHour]
+  );
+
   const dayOptions = [
     { value: 'all' as const, label: 'All days', count: sortedSchedules.length },
     ...DAYS.map((day, index) => ({
@@ -81,11 +106,9 @@ export default function TeacherSchedulesPage() {
     })),
   ];
 
-  const lastEndRow = resolvedSchedules.reduce((max, schedule) => {
-    return Math.max(max, placementFor(schedule).endRow);
-  }, 13);
-
-  const rowCount = Math.max(12, lastEndRow - 1);
+  useEffect(() => {
+    gridRef.current?.scrollTo({ top: 0, left: 0 });
+  }, [schedules, dayFilter, startHour, endHour]);
 
   const termLabel =
     resolvedSchedules.length > 0
@@ -190,7 +213,7 @@ export default function TeacherSchedulesPage() {
                           Room
                         </dt>
                         <dd className='text-body-sm text-text-primary'>
-                          {schedule.room_name}
+                          {schedule.room_name || 'Online / Asynchronous'}
                         </dd>
                       </div>
                     </div>
@@ -200,80 +223,125 @@ export default function TeacherSchedulesPage() {
             )}
           </div>
 
-          <div className='hidden overflow-auto rounded-card border border-border bg-surface lg:block lg:max-h-[70vh]'>
-            <div className='min-w-[920px]'>
-              <div
-                className='grid gap-px bg-border'
-                style={{
-                  gridTemplateColumns: '72px repeat(6, minmax(0, 1fr))',
-                  gridTemplateRows: `2.75rem repeat(${rowCount}, 5rem)`,
-                }}
-              >
-                <div className='sticky left-0 top-0 z-30 bg-surface' />
-                {DAYS.map((day) => (
-                  <div
-                    key={day.label}
-                    className='sticky top-0 z-20 flex items-center justify-center bg-surface px-2 text-body-sm font-medium text-text-primary'
-                  >
-                    {day.label}
-                  </div>
-                ))}
-
-                {HOURS.map((hour, index) => (
-                  <div
-                    key={hour}
-                    className='sticky left-0 z-10 bg-surface'
-                    style={{ gridColumn: 1, gridRow: index + 2 }}
-                  >
-                    <span className='flex h-full w-full items-start justify-end px-2 pt-1.5 text-caption leading-none text-text-secondary'>
-                      {formatHour(hour)}
-                    </span>
-                  </div>
-                ))}
-
-                {resolvedSchedules.map((schedule) => {
-                  const placement = placementFor(schedule);
-                  const { isCompact, timeLabel: timeRange } = placement;
-
-                  return (
+          {synchronousSchedules.length > 0 && (
+            <div
+              ref={gridRef}
+              className='hidden overflow-auto rounded-card border border-border bg-surface lg:block lg:max-h-[70vh]'
+            >
+              <div className='min-w-[920px]'>
+                <div
+                  className='grid gap-px bg-border-light'
+                  style={{
+                    gridTemplateColumns: '72px repeat(6, minmax(0, 1fr))',
+                    gridTemplateRows: `2.75rem repeat(${
+                      endHour - startHour + 1
+                    }, 5rem)`,
+                  }}
+                >
+                  <div className='sticky left-0 top-0 z-30 bg-surface' />
+                  {DAYS.map((day) => (
                     <div
-                      key={schedule.id}
-                      className='m-1 flex min-h-0 min-w-0 flex-col justify-between gap-1 overflow-hidden rounded-control border border-apple-green-300 bg-apple-green-50 p-2 leading-tight'
-                      style={{
-                        gridColumn: placement.dayColumn,
-                        gridRow: `${placement.startRow} / span ${placement.rowSpan}`,
-                      }}
-                      title={`${schedule.subject_label} · Section ${schedule.section_name} · ${timeRange} · ${schedule.room_name}`}
+                      key={day.label}
+                      className='sticky top-0 z-20 flex items-center justify-center border-b border-border-light bg-surface px-2 text-body-sm font-medium text-text-primary'
                     >
-                      <div className='min-h-0 min-w-0'>
-                        <div className='flex items-start justify-between gap-1'>
-                          <p className='truncate text-caption font-semibold leading-tight text-apple-green-900'>
-                            {schedule.subject_label}
-                          </p>
-                          <span className='shrink-0 text-caption font-medium leading-tight text-apple-green-700'>
-                            {schedule.mode_display}
-                          </span>
-                        </div>
-                        <p className='truncate text-caption leading-tight text-apple-green-800'>
-                          Section {schedule.section_name}
-                        </p>
-                        {!isCompact && (
-                          <p className='truncate text-caption leading-tight text-apple-green-700'>
-                            {schedule.room_name}
-                          </p>
-                        )}
-                      </div>
-                      <p className='truncate text-caption font-medium leading-tight text-apple-green-900'>
-                        {isCompact
-                          ? `${timeRange} • ${schedule.room_name}`
-                          : timeRange}
-                      </p>
+                      {day.label}
                     </div>
-                  );
-                })}
+                  ))}
+
+                  {hours.map((hour, index) => (
+                    <div
+                      key={hour}
+                      className='sticky left-0 z-10 border-b border-border-light bg-surface'
+                      style={{ gridColumn: 1, gridRow: index + 2 }}
+                    >
+                      <span className='flex h-full w-full items-start justify-end px-2 pt-1.5 text-caption leading-none text-text-secondary'>
+                        {formatHour(hour)}
+                      </span>
+                    </div>
+                  ))}
+
+                  {synchronousSchedules.map((schedule) => {
+                    const placement = placementFor(schedule, startHour);
+                    const { isCompact, timeLabel: timeRange } = placement;
+
+                    return (
+                      <div
+                        key={schedule.id}
+                        className='m-1 flex min-h-0 min-w-0 flex-col justify-between gap-1 overflow-hidden rounded-control border border-apple-green-300 bg-apple-green-50 p-1.5 leading-tight'
+                        style={{
+                          gridColumn: placement.dayColumn,
+                          gridRow: `${placement.startRow} / span ${placement.rowSpan}`,
+                        }}
+                        title={`${schedule.subject_label} · Section ${schedule.section_name} · ${timeRange} · ${schedule.room_name ?? 'Online'}`}
+                      >
+                        <div className='min-h-0 min-w-0'>
+                          <div className='flex items-start justify-between gap-1'>
+                            <p className='line-clamp-2 text-[11px] font-semibold leading-tight text-apple-green-900'>
+                              {schedule.subject_label}
+                            </p>
+                            <span className='shrink-0 text-[11px] font-medium leading-tight text-apple-green-700'>
+                              {schedule.mode_display}
+                            </span>
+                          </div>
+                          <p className='line-clamp-1 text-[11px] leading-tight text-apple-green-800'>
+                            Section {schedule.section_name}
+                          </p>
+                          {!isCompact && (
+                            <p className='line-clamp-2 text-[11px] leading-tight text-apple-green-700'>
+                              {schedule.room_name ?? 'Online'}
+                            </p>
+                          )}
+                        </div>
+                        <p className='line-clamp-1 text-[11px] font-medium leading-tight text-apple-green-900'>
+                          {isCompact
+                            ? `${timeRange} • ${schedule.room_name ?? 'Online'}`
+                            : timeRange}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
-          </div>
+          )}
+
+          {asynchronousSchedules.length > 0 && (
+            <Card className='p-4'>
+              <h2 className='text-h3 text-text-primary'>
+                Asynchronous Classes
+              </h2>
+              <p className='mt-1 text-body-sm text-text-secondary'>
+                No room or fixed class slot — these are completed online.
+              </p>
+              <ul className='mt-3 space-y-2'>
+                {asynchronousSchedules.map((schedule) => (
+                  <li
+                    key={schedule.id}
+                    className='rounded-control border border-border-light bg-surface-secondary p-3'
+                  >
+                    <div className='flex flex-wrap items-start justify-between gap-2'>
+                      <div className='min-w-0'>
+                        <p className='text-body-sm font-semibold text-text-primary'>
+                          {schedule.subject_label}
+                        </p>
+                        <p className='text-caption text-text-secondary'>
+                          Section {schedule.section_name}
+                        </p>
+                      </div>
+                      <Badge tone='neutral'>{schedule.mode_display}</Badge>
+                    </div>
+                    <p className='mt-1 text-caption text-text-tertiary'>
+                      {schedule.day_display} ·{' '}
+                      {formatTime(schedule.start_time)}
+                      {schedule.end_time
+                        ? ` – ${formatTime(schedule.end_time)}`
+                        : ''}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
         </>
       )}
     </section>

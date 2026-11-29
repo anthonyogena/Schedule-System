@@ -10,7 +10,7 @@ from openpyxl import load_workbook
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
 
-from catalog.models import Department, Room, Section, Subject
+from catalog.models import Department, Room, Section, SectionSubject, Subject
 from timetable.models import (
     AcademicTerm,
     Assignment,
@@ -1071,7 +1071,7 @@ class ImportTemplateTests(ImportTestCase):
         wb = load_workbook(BytesIO(content))
         self.assertEqual(set(wb.sheetnames), set([
             "Departments", "Rooms", "Subjects", "Sections", "Professors",
-            "ProfessorPreferences", "Instructions", "_Lists",
+            "ProfessorPreferences", "Curriculum", "Instructions", "_Lists",
         ]))
         self.assertEqual(wb["_Lists"].sheet_state, "hidden")
 
@@ -1171,8 +1171,9 @@ class ImportTemplateTests(ImportTestCase):
                 lines = zf.read(f"{sheet}.csv").decode("utf-8").strip().splitlines()
                 self.assertEqual(len(lines), 1, sheet)
             self.assertIn("ProfessorPreferences.csv", names)
+            self.assertIn("Curriculum.csv", names)
             self.assertIn("Instructions.txt", names)
-            self.assertEqual(len(names), 7)  # 6 CSVs + Instructions.txt
+            self.assertEqual(len(names), 8)  # 7 CSVs + Instructions.txt
 
             instructions = zf.read("Instructions.txt").decode("utf-8")
             for statement in REQUIRED_INSTRUCTION_STATEMENTS:
@@ -1184,7 +1185,7 @@ class ImportTemplateTests(ImportTestCase):
         with zipfile.ZipFile(BytesIO(content), "r") as zf:
             for sheet in [
                 "Departments", "Rooms", "Subjects", "Sections",
-                "Professors", "ProfessorPreferences",
+                "Professors", "ProfessorPreferences", "Curriculum",
             ]:
                 expected = [cell.value for cell in xlsx[sheet][1]]
                 actual = next(
@@ -1263,7 +1264,7 @@ class ImportProcessorUnitTests(ImportTestCase):
         wb = load_workbook(BytesIO(content))
         self.assertEqual(set(wb.sheetnames), set([
             "Departments", "Rooms", "Subjects", "Sections", "Professors",
-            "ProfessorPreferences", "Instructions", "_Lists",
+            "ProfessorPreferences", "Curriculum", "Instructions", "_Lists",
         ]))
         self.assertEqual(wb["_Lists"].sheet_state, "hidden")
 
@@ -1327,13 +1328,13 @@ class ImportProcessorUnitTests(ImportTestCase):
         content = processor.generate_template_csv_zip()
         with zipfile.ZipFile(BytesIO(content), "r") as zf:
             names = zf.namelist()
-            for sheet in ["Departments", "Rooms", "Subjects", "Sections", "Professors", "ProfessorPreferences"]:
+            for sheet in ["Departments", "Rooms", "Subjects", "Sections", "Professors", "ProfessorPreferences", "Curriculum"]:
                 self.assertIn(f"{sheet}.csv", names)
                 # Header rows only: no sample data rows.
                 lines = zf.read(f"{sheet}.csv").decode("utf-8").strip().splitlines()
                 self.assertEqual(len(lines), 1, sheet)
             self.assertIn("Instructions.txt", names)
-            self.assertEqual(len(names), 7)  # 6 CSVs + Instructions.txt
+            self.assertEqual(len(names), 8)  # 7 CSVs + Instructions.txt
 
     def test_csv_zip_parsing(self):
         sheets = {
@@ -2220,4 +2221,126 @@ class ImportDepartmentNameTests(ImportTestCase):
         )
         self.assertTrue(
             any("not found in database" in e["message"] for e in id_errors)
+        )
+
+
+class CurriculumImportTests(ImportTestCase):
+    def setUp(self):
+        super().setUp()
+        self.term = AcademicTerm.objects.create(
+            year=2026,
+            semester=1,
+            start_date=date(2026, 8, 1),
+            end_date=date(2026, 12, 20),
+            is_active=True,
+        )
+        # The fixture section is "BSIT-3A"; give it the expected year level.
+        Section.objects.filter(pk=self.section.pk).update(year_level=3)
+
+    def _curriculum_xlsx(self, rows):
+        return self._make_xlsx(
+            {
+                "Departments": [["id", "name"]],
+                "Rooms": [["id", "name", "capacity"]],
+                "Subjects": [["id", "code", "title", "units"]],
+                "Sections": [
+                    ["id", "name", "headcount", "program", "year_level"]
+                ],
+                "Professors": [
+                    [
+                        "id",
+                        "email",
+                        "first_name",
+                        "last_name",
+                        "department_name",
+                        "max_hours",
+                        "max_consecutive",
+                    ]
+                ],
+                "Curriculum": [
+                    ["program", "year_level", "semester", "subject_code"],
+                    *rows,
+                ],
+            }
+        )
+
+    def test_template_exposes_curriculum_headers(self):
+        content = processor.generate_template_xlsx()
+        wb = load_workbook(BytesIO(content))
+        self.assertEqual(
+            [cell.value for cell in wb["Curriculum"][1]],
+            ["program", "year_level", "semester", "subject_code"],
+        )
+
+    def test_commit_creates_term_scoped_requirements(self):
+        self.auth(self.reg_token)
+        preview = self.client.post(
+            self.url_preview,
+            {"file": self._curriculum_xlsx([["BSIT", 3, 1, "CS101"]])},
+            format="multipart",
+        )
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual(
+            preview.data["preview_items"]["Curriculum"][0]["action"],
+            "create",
+        )
+
+        commit = self.client.post(
+            self.url_commit,
+            {"preview_token": preview.data["preview_token"]},
+            format="json",
+        )
+        self.assertEqual(commit.status_code, 200, commit.data)
+        link = SectionSubject.objects.get(
+            section=self.section, subject=self.subject
+        )
+        self.assertEqual(link.term, self.term)
+
+    def test_unknown_subject_is_rejected(self):
+        self.auth(self.reg_token)
+        response = self.client.post(
+            self.url_preview,
+            {"file": self._curriculum_xlsx([["BSIT", 3, 1, "NOPE 999"]])},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(
+            any(
+                error["sheet"] == "Curriculum"
+                and error["field"] == "subject_code"
+                for error in response.data["errors"]
+            )
+        )
+
+    def test_semester_conflict_is_rejected(self):
+        Subject.objects.filter(pk=self.subject.pk).update(semester=2)
+        self.auth(self.reg_token)
+        response = self.client.post(
+            self.url_preview,
+            {"file": self._curriculum_xlsx([["BSIT", 3, 1, "CS101"]])},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(
+            any(
+                error["sheet"] == "Curriculum"
+                and error["field"] == "semester"
+                for error in response.data["errors"]
+            )
+        )
+
+    def test_missing_program_year_is_rejected(self):
+        self.auth(self.reg_token)
+        response = self.client.post(
+            self.url_preview,
+            {"file": self._curriculum_xlsx([["BSIT", 4, 1, "CS101"]])},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(
+            any(
+                error["sheet"] == "Curriculum"
+                and error["field"] == "program"
+                for error in response.data["errors"]
+            )
         )

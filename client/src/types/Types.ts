@@ -162,15 +162,21 @@ export interface SectionSubject {
   subject: number;
   subject_code: string;
   subject_title: string;
+  term: number | null;
 }
 
 export interface AutoAssignResult {
   term_id: number;
+  department_id?: number | null;
   term: string;
+  created: number;
+  skipped_existing: number;
+  unmatched: number;
+  requirements?: number;
   created_count: number;
   skipped: number;
   unassigned_count: number;
-  created: Array<{
+  created_items: Array<{
     assignment_id: number;
     professor_id: number;
     professor_name: string;
@@ -197,8 +203,10 @@ export const DAY_LABELS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday
 export interface AcademicTerm {
   id: number;
   name: string;
+  code?: string;
   school_year: string;
   term_type: string;
+  semester?: 1 | 2 | 3;
   start_date: string;
   end_date: string;
   is_active: boolean;
@@ -212,6 +220,8 @@ export interface Course {
   units: string;
   lec_hours: number;
   lab_hours: number;
+  semester?: 1 | 2 | 3 | null;
+  semester_display?: string;
   is_active: boolean;
   created_at: string;
 }
@@ -223,6 +233,7 @@ export interface Section {
   program: string | null;
   year_level: number | null;
   term: number | null;
+  is_active: boolean;
 }
 
 export interface CourseComponent {
@@ -254,6 +265,7 @@ export interface CourseAssignmentDetail {
   subject_label: string;
   section_name: string;
   section_headcount: number;
+  source?: 'manual' | 'auto';
 }
 
 export interface Schedule {
@@ -276,6 +288,8 @@ export interface Schedule {
   duration_slots: number;
   mode: string | null;
   mode_display: string | null;
+  department_id?: number | null;
+  department_name?: string | null;
   term: number | null;
 }
 
@@ -349,6 +363,8 @@ export interface ImportPreviewItem {
 export interface ImportPreviewResponse {
   preview_token: string;
   valid: boolean;
+  term_name?: string;
+  academic_term_id?: number | null;
   summary: {
     creates: number;
     updates: number;
@@ -364,6 +380,8 @@ export interface ImportCommitResponse {
   committed: boolean;
   summary: { creates: number; updates: number };
   batch_id?: number;
+  term_name?: string;
+  auto_assign_summary?: AutoAssignResult | null;
   errors?: Array<{ sheet: string; row: number; field: string; message: string }>;
 }
 

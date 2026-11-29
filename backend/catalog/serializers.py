@@ -1,6 +1,8 @@
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
+from timetable.models import AcademicTerm
+
 from .models import (
     Department,
     ProfessorSubject,
@@ -14,15 +16,104 @@ User = get_user_model()
 
 
 class SubjectSerializer(serializers.ModelSerializer):
+    is_active = serializers.BooleanField(required=False)
+    semester_display = serializers.CharField(
+        source="get_semester_display", read_only=True
+    )
+
     class Meta:
         model = Subject
-        fields = ["id", "code", "title", "units", "lec_hours", "lab_hours"]
+        fields = [
+            "id",
+            "code",
+            "title",
+            "units",
+            "lec_hours",
+            "lab_hours",
+            "semester",
+            "semester_display",
+            "is_active",
+        ]
 
 
 class SectionSerializer(serializers.ModelSerializer):
+    is_active = serializers.BooleanField(required=False)
+
     class Meta:
         model = Section
-        fields = ["id", "name", "headcount", "program", "year_level", "term"]
+        fields = [
+            "id",
+            "name",
+            "headcount",
+            "program",
+            "year_level",
+            "term",
+            "is_active",
+        ]
+
+
+class AcademicTermSerializer(serializers.ModelSerializer):
+    name = serializers.CharField(read_only=True)
+    code = serializers.CharField(read_only=True)
+    school_year = serializers.SerializerMethodField()
+    term_type = serializers.CharField(source="get_semester_display", read_only=True)
+    is_active = serializers.BooleanField(read_only=True)
+    created_at = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AcademicTerm
+        fields = [
+            "id",
+            "name",
+            "code",
+            "school_year",
+            "term_type",
+            "year",
+            "semester",
+            "start_date",
+            "end_date",
+            "is_active",
+            "created_at",
+        ]
+        read_only_fields = ["is_active", "created_at"]
+
+    def get_school_year(self, obj):
+        return f"{obj.year}-{obj.year + 1}"
+
+    def get_created_at(self, obj):
+        return None
+
+    def validate(self, attrs):
+        year = attrs.get("year", getattr(self.instance, "year", None))
+        semester = attrs.get("semester", getattr(self.instance, "semester", None))
+        if year is not None and semester is not None:
+            duplicate = AcademicTerm.objects.filter(
+                year=year, semester=semester
+            ).exclude(pk=getattr(self.instance, "pk", None))
+            if duplicate.exists():
+                raise serializers.ValidationError(
+                    {"semester": "A term for that year and semester already exists."}
+                )
+        start = attrs.get("start_date", getattr(self.instance, "start_date", None))
+        end = attrs.get("end_date", getattr(self.instance, "end_date", None))
+        if start and end and start > end:
+            raise serializers.ValidationError(
+                {"end_date": "End date must be on or after start date."}
+            )
+        if self.instance is not None:
+            identity_changed = any(
+                field in attrs
+                and attrs[field] != getattr(self.instance, field)
+                for field in ("year", "semester")
+            )
+            if identity_changed and self.instance.schedule_runs.filter(
+                published=True
+            ).exists():
+                raise serializers.ValidationError(
+                    "Year and semester cannot change once a schedule for "
+                    "this term has been published."
+                )
+        return attrs
 
 
 class DepartmentSerializer(serializers.ModelSerializer):
@@ -133,4 +224,5 @@ class SectionSubjectSerializer(serializers.ModelSerializer):
             "subject",
             "subject_code",
             "subject_title",
+            "term",
         ]

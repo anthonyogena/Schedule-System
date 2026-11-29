@@ -11,13 +11,15 @@ class DepartmentAdmin(admin.ModelAdmin):
 
 @admin.register(Subject)
 class SubjectAdmin(admin.ModelAdmin):
-    list_display = ("code", "title", "units")
+    list_display = ("code", "title", "units", "semester", "is_active")
+    list_filter = ("semester", "is_active")
     search_fields = ("code", "title")
 
 
 @admin.register(Section)
 class SectionAdmin(admin.ModelAdmin):
-    list_display = ("name", "headcount")
+    list_display = ("name", "headcount", "is_active")
+    list_filter = ("is_active",)
 
 
 @admin.register(Room)

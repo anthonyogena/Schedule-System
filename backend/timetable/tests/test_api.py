@@ -142,6 +142,34 @@ class AvailabilityApiTests(ApiTestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["prof"], self.prof.id)
 
+    def test_professor_scoped_endpoint_injects_prof(self):
+        self.auth(self.prof_token)
+        payload = {
+            "day": 1,
+            "start_time": "08:00:00",
+            "end_time": "12:00:00",
+            "is_preferred": False,
+        }
+        response = self.client.post("/api/professor/availability/", payload)
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["prof"], self.prof.id)
+
+    def test_professor_can_delete_own_availability(self):
+        window = AvailabilityWindow.objects.create(
+            prof=self.prof,
+            day=0,
+            start_time=time(8, 0),
+            end_time=time(10, 0),
+        )
+        self.auth(self.prof_token)
+        response = self.client.delete(
+            f"/api/professor/availability/{window.pk}/"
+        )
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(
+            AvailabilityWindow.objects.filter(pk=window.pk).exists()
+        )
+
     def test_prof_availability_is_forced_to_own(self):
         other_user = User.objects.create_user(username="prof2", password="pass12345")
         other = Professors.objects.create(user=other_user, department=self.dept)

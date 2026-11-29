@@ -59,6 +59,7 @@ import {
 } from '../../components/ui';
 import { cn } from '../../lib/cn';
 import type {
+  AutoAssignResult,
   GenerateSchedulePayload,
   GenerateScheduleResponse,
   ImportBatch,
@@ -74,6 +75,7 @@ type PreviewTab =
   | 'Subjects'
   | 'SectionsRooms'
   | 'Assignments'
+  | 'Curriculum'
   | 'Errors';
 
 type PreviewFilter = 'all' | 'create' | 'update' | 'error';
@@ -257,7 +259,16 @@ export default function RegistrarScheduleManagementPage() {
   const [importResult, setImportResult] = useState<{
     type: 'success' | 'error';
     message: string;
+    termName?: string;
+    autoAssignSummary?: AutoAssignResult | null;
   } | null>(null);
+  const [importTermId, setImportTermId] = useState<number | null>(null);
+  const [importAutoAssign, setImportAutoAssign] = useState(false);
+  const activeImportTermId =
+    (terms ?? []).find((term) => term.is_active)?.id ??
+    (terms ?? [])[0]?.id ??
+    null;
+  const effectiveImportTermId = importTermId ?? activeImportTermId;
   const [rollbackTarget, setRollbackTarget] = useState<ImportBatch | null>(
     null
   );
@@ -295,7 +306,10 @@ export default function RegistrarScheduleManagementPage() {
     return () => clearInterval(interval);
   }, [isGenerating]);
 
-  const triggerPreview = (targetFile: File) => {
+  const triggerPreview = (
+    targetFile: File,
+    termId: number | null = effectiveImportTermId
+  ) => {
     // The backend ImportPreviewView requires IsRegistrar permission.
     if (!isRegistrar) {
       setPreviewError(
@@ -306,7 +320,9 @@ export default function RegistrarScheduleManagementPage() {
 
     setPreviewError(null);
     setImportResult(null);
-    importPreview.mutate(targetFile, {
+    importPreview.mutate(
+      { file: targetFile, termId },
+      {
       onSuccess: (data: ImportPreviewResponse) => {
         setPreviewResult(data);
         setSelectedImportKeys(new Set(getSelectableImportKeys(data)));
@@ -416,6 +432,8 @@ export default function RegistrarScheduleManagementPage() {
       {
         previewToken: previewResult?.preview_token ?? '',
         selectedKeys: Array.from(selectedImportKeys),
+        termId: effectiveImportTermId,
+        autoAssign: importAutoAssign,
       },
       {
         onSuccess: (data) => {
@@ -430,6 +448,8 @@ export default function RegistrarScheduleManagementPage() {
                 : `Import committed: ${data.summary.creates} new, ${
                     data.summary.updates
                   } updated.`,
+            termName: data.term_name,
+            autoAssignSummary: data.auto_assign_summary,
           });
           queryClient.invalidateQueries({ queryKey: ['import-batches'] });
           queryClient.invalidateQueries({ queryKey: ['all-assignments'] });
@@ -610,6 +630,8 @@ export default function RegistrarScheduleManagementPage() {
         );
       case 'Assignments':
         return sheetItems.filter(({ sheet }) => sheet === 'Assignments');
+      case 'Curriculum':
+        return sheetItems.filter(({ sheet }) => sheet === 'Curriculum');
       case 'Errors':
         return sheetItems.filter(({ item }) => item.action === 'error');
       default:
@@ -659,7 +681,28 @@ export default function RegistrarScheduleManagementPage() {
             </IconButton>
           }
         >
-          {importResult.message}
+          <div className='space-y-1'>
+            <p>{importResult.message}</p>
+            {importResult.termName && (
+              <p className='text-caption'>
+                Academic term: {importResult.termName}
+              </p>
+            )}
+            {importResult.autoAssignSummary && (
+              <p className='text-caption'>
+                Auto-assigned {importResult.autoAssignSummary.created} load
+                {importResult.autoAssignSummary.created === 1 ? '' : 's'} ·{' '}
+                {importResult.autoAssignSummary.skipped_existing} already
+                assigned · {importResult.autoAssignSummary.unmatched} unmatched.
+                {importResult.autoAssignSummary.requirements === 0 && (
+                  <span className='block text-text-tertiary'>
+                    No section-subject requirements were found for this term,
+                    so no loads could be auto-assigned.
+                  </span>
+                )}
+              </p>
+            )}
+          </div>
         </Alert>
       )}
 
@@ -696,6 +739,44 @@ export default function RegistrarScheduleManagementPage() {
           </div>
         </CardHeader>
         <CardBody className='space-y-4'>
+          <div className='grid gap-3 sm:grid-cols-2'>
+            <SelectField
+              id='import-academic-term'
+              label='Academic term'
+              value={String(effectiveImportTermId ?? '')}
+              onChange={(event) => {
+                const nextId = Number(event.target.value) || null;
+                setImportTermId(nextId);
+                if (file) triggerPreview(file, nextId);
+              }}
+              hint='Preferences and auto-assignment are scoped to this term.'
+            >
+              {(terms ?? []).map((term) => (
+                <option key={term.id} value={String(term.id)}>
+                  {term.name}
+                  {term.is_active ? ' (active)' : ''}
+                </option>
+              ))}
+            </SelectField>
+            <label className='flex items-start gap-2 rounded-control border border-border bg-surface-secondary px-3 py-2.5'>
+              <input
+                type='checkbox'
+                checked={importAutoAssign}
+                onChange={(event) => setImportAutoAssign(event.target.checked)}
+                className='mt-0.5 h-4 w-4 rounded border-border text-apple-green-600'
+              />
+              <span>
+                <span className='block text-body-sm font-medium text-text-primary'>
+                  Auto-assign teaching loads from imported preferences
+                </span>
+                <span className='block text-caption text-text-tertiary'>
+                  Unchecked by default. Existing manual assignments are
+                  preserved.
+                </span>
+              </span>
+            </label>
+          </div>
+
           <div
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
@@ -1015,6 +1096,13 @@ export default function RegistrarScheduleManagementPage() {
                       ({ sheet }) => sheet === 'Assignments'
                     ).length,
                   },
+                  {
+                    value: 'Curriculum',
+                    label: 'Curriculum',
+                    count: sheetItems.filter(
+                      ({ sheet }) => sheet === 'Curriculum'
+                    ).length,
+                  },
                   ...(errorRowCount > 0
                     ? [
                         {
@@ -1040,8 +1128,8 @@ export default function RegistrarScheduleManagementPage() {
                 ]}
               />
 
-              <div className='max-h-72 overflow-y-auto rounded-control border border-border'>
-                <table className='w-full border-collapse text-caption'>
+              <div className='max-h-72 overflow-x-auto overflow-y-auto rounded-control border border-border'>
+                <table className='w-full min-w-[560px] border-collapse text-caption'>
                   <thead>
                     <tr className='sticky top-0 z-10 border-b border-border bg-surface'>
                       {previewTab === 'Errors' ? (

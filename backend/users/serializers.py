@@ -14,6 +14,13 @@ from .models import PasswordResetToken, Professors, ProfessorPreference, Prefere
 User = get_user_model()
 
 
+class _UserActiveField(serializers.BooleanField):
+    """Expose Professors.user.is_active as a read/write boolean."""
+
+    def get_attribute(self, instance):
+        return instance.user.is_active
+
+
 class ProfessorsSerializer(serializers.ModelSerializer):
     user_id = serializers.IntegerField(source="user.id", read_only=True)
     username = serializers.CharField(source="user.username", read_only=True)
@@ -23,7 +30,7 @@ class ProfessorsSerializer(serializers.ModelSerializer):
     )
     email = serializers.EmailField(source="user.email", read_only=True)
     is_staff = serializers.BooleanField(source="user.is_staff", read_only=True)
-    is_active = serializers.BooleanField(source="user.is_active", read_only=True)
+    is_active = _UserActiveField(required=False)
     role = serializers.SerializerMethodField(read_only=True)
     is_department_head = serializers.SerializerMethodField(read_only=True)
     
@@ -63,7 +70,7 @@ class ProfessorsSerializer(serializers.ModelSerializer):
             "user_is_staff",
             "department_head",
         ]
-        read_only_fields = ["id", "user", "user_id", "username", "full_name", "email", "is_staff", "is_active", "role", "is_department_head"]
+        read_only_fields = ["id", "user", "user_id", "username", "full_name", "email", "is_staff", "role", "is_department_head"]
 
     def get_full_name(self, obj):
         full_name = obj.user.get_full_name().strip()
@@ -84,6 +91,7 @@ class ProfessorsSerializer(serializers.ModelSerializer):
         user_password = validated_data.pop("user_password", None)
         user_is_staff = validated_data.pop("user_is_staff", False)
         department_head = validated_data.pop("department_head", False)
+        is_active = validated_data.pop("is_active", None)
         user_obj = validated_data.pop("user", None)
         
         User = get_user_model()
@@ -110,7 +118,11 @@ class ProfessorsSerializer(serializers.ModelSerializer):
             user.save()
         else:
             raise serializers.ValidationError("user or user_email is required")
-        
+
+        if is_active is not None and user.is_active != is_active:
+            user.is_active = is_active
+            user.save(update_fields=["is_active"])
+
         try:
             with transaction.atomic():
                 professor = Professors.objects.create(user=user, **validated_data)
@@ -140,11 +152,15 @@ class ProfessorsSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         department_head = validated_data.pop("department_head", None)
+        is_active = validated_data.pop("is_active", None)
         old_department_id = instance.department_id
 
         try:
             with transaction.atomic():
                 professor = super().update(instance, validated_data)
+                if is_active is not None and professor.user.is_active != is_active:
+                    professor.user.is_active = is_active
+                    professor.user.save(update_fields=["is_active"])
                 # A moved professor cannot keep heading a department they no
                 # longer belong to.
                 if old_department_id != professor.department_id:
@@ -366,6 +382,7 @@ class ProfessorPreferenceSerializer(serializers.ModelSerializer):
             "subject_code",
             "subject_title",
             "section_name",
+            "term",
             "term_code",
             "meetings_validated",
             "submitted_at",
@@ -393,6 +410,10 @@ class ProfessorPreferenceSerializer(serializers.ModelSerializer):
             user = getattr(self.context.get("request"), "user", None)
             professor = getattr(user, "prof", None)
         term = attrs.get("term") or (self.instance.term if self.instance else None)
+        if term is None:
+            from timetable.models import AcademicTerm
+
+            term = AcademicTerm.objects.filter(is_active=True).first()
 
         if professor and term:
             qs = ProfessorPreference.objects.filter(professor=professor, term=term)

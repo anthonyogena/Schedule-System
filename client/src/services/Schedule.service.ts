@@ -40,8 +40,11 @@ export type StudentScheduleParams = {
 const BASE_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
 
 class ScheduleService {
-  async getSchedules(teacherId?: number) {
-    const query = teacherId ? `?prof=${teacherId}` : '';
+  async getSchedules(teacherId?: number, departmentId?: number | null) {
+    const params = new URLSearchParams();
+    if (teacherId) params.set('prof', String(teacherId));
+    if (departmentId) params.set('department_id', String(departmentId));
+    const query = params.toString() ? `?${params.toString()}` : '';
 
     const data: Schedule[] = await apiJson(
       `${BASE_URL}/api/schedules/my${query}`
@@ -83,17 +86,68 @@ class ScheduleService {
     return data;
   }
 
-  async getCourses(departmentId?: number) {
+  async createTerm(payload: {
+    year: number;
+    semester: 1 | 2 | 3;
+    start_date: string;
+    end_date: string;
+  }) {
+    const data: AcademicTerm = await apiJson(
+      `${BASE_URL}/api/academics/terms/`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    return data;
+  }
+
+  async updateTerm(
+    id: number,
+    payload: Partial<{
+      year: number;
+      semester: 1 | 2 | 3;
+      start_date: string;
+      end_date: string;
+    }>
+  ) {
+    const data: AcademicTerm = await apiJson(
+      `${BASE_URL}/api/academics/terms/${id}/`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    return data;
+  }
+
+  async activateTerm(id: number) {
+    const data: AcademicTerm = await apiJson(
+      `${BASE_URL}/api/academics/terms/${id}/activate/`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' } }
+    );
+    return data;
+  }
+
+  async getCourses(departmentId?: number, includeInactive?: boolean) {
     // /api/subjects/ is paginated; fetch all pages. An optional departmentId
     // scopes the list to subjects qualified by that department's professors.
-    const query = departmentId ? `?department=${departmentId}` : '';
+    const params = new URLSearchParams();
+    if (departmentId) params.set('department', String(departmentId));
+    if (includeInactive) params.set('include_inactive', '1');
+    const query = params.toString() ? `?${params.toString()}` : '';
     const data: Course[] = await apiAllPages(`${BASE_URL}/api/subjects/${query}`);
 
     return data;
   }
 
-  async getSections(termId?: number) {
-    const query = termId ? `?term=${termId}` : '';
+  async getSections(termId?: number, includeInactive?: boolean) {
+    const params = new URLSearchParams();
+    if (termId) params.set('term', String(termId));
+    if (includeInactive) params.set('include_inactive', '1');
+    const query = params.toString() ? `?${params.toString()}` : '';
 
     // /api/sections/ is paginated; fetch all pages.
     const data: Section[] = await apiAllPages(
@@ -137,12 +191,13 @@ class ScheduleService {
     return data;
   }
 
-  async getTeachers(termId?: number, departmentId?: number) {
+  async getTeachers(termId?: number, departmentId?: number, includeAll?: boolean) {
     // /api/profs/ is paginated; fetch all pages. An optional departmentId
     // scopes the list to that department's professors.
     const params = new URLSearchParams();
     if (termId) params.set('term', String(termId));
     if (departmentId) params.set('department', String(departmentId));
+    if (includeAll) params.set('all', '1');
     const query = params.toString() ? `?${params.toString()}` : '';
     const data: TeacherListItem[] = await apiAllPages(`${BASE_URL}/api/profs/${query}`);
 
@@ -167,13 +222,28 @@ class ScheduleService {
     return data;
   }
 
-  async getAllAssignments(termId?: number) {
+  async getAllAssignments(termId?: number, departmentId?: number) {
     // /api/assignments/ is paginated; fetch all pages.
-    const query = termId ? `?term=${termId}` : '';
+    const params = new URLSearchParams();
+    if (termId) params.set('term', String(termId));
+    if (departmentId) params.set('department_id', String(departmentId));
+    const query = params.toString() ? `?${params.toString()}` : '';
     const data: CourseAssignmentDetail[] = await apiAllPages(
       `${BASE_URL}/api/assignments/${query}`
     );
 
+    return data;
+  }
+
+  async updateAssignmentModality(id: number, mode: 'sync' | 'async') {
+    const data: CourseAssignmentDetail = await apiJson(
+      `${BASE_URL}/api/assignments/${id}/modality/`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode }),
+      }
+    );
     return data;
   }
 
@@ -278,9 +348,15 @@ class ScheduleService {
     return data;
   }
 
-  async importPreview(file: File): Promise<ImportPreviewResponse> {
+  async importPreview(
+    file: File,
+    academicTermId?: number | null
+  ): Promise<ImportPreviewResponse> {
     const formData = new FormData();
     formData.append('file', file);
+    if (academicTermId !== null && academicTermId !== undefined) {
+      formData.append('academic_term_id', String(academicTermId));
+    }
 
     const response = await apiFetch(`${BASE_URL}/api/imports/preview/`, {
       method: 'POST',
@@ -332,17 +408,25 @@ class ScheduleService {
 
   async importCommit(
     previewToken: string,
-    selectedKeys?: string[]
+    selectedKeys?: string[],
+    options?: {
+      academicTermId?: number | null;
+      autoAssign?: boolean;
+    }
   ): Promise<{
     committed: boolean;
     summary: { creates: number; updates: number };
     batch_id?: number;
+    term_name?: string;
+    auto_assign_summary?: AutoAssignResult | null;
     errors?: Array<{ sheet: string; row: number; field: string; message: string }>;
   }> {
     const data = await apiJson<{
       committed: boolean;
       summary: { creates: number; updates: number };
       batch_id?: number;
+      term_name?: string;
+      auto_assign_summary?: AutoAssignResult | null;
       errors?: Array<{ sheet: string; row: number; field: string; message: string }>;
     }>(`${BASE_URL}/api/imports/commit/`, {
       method: 'POST',
@@ -352,6 +436,8 @@ class ScheduleService {
       body: JSON.stringify({
         preview_token: previewToken,
         selected_keys: selectedKeys,
+        academic_term_id: options?.academicTermId ?? undefined,
+        auto_assign: options?.autoAssign ?? false,
       }),
     });
 
@@ -522,6 +608,7 @@ class ScheduleService {
     units: number;
     lec_hours?: number;
     lab_hours?: number;
+    semester?: 1 | 2 | 3 | null;
   }) {
     return apiJson(`${BASE_URL}/api/subjects/`, {
       method: 'POST',
@@ -536,6 +623,8 @@ class ScheduleService {
     units: number;
     lec_hours: number;
     lab_hours: number;
+    semester: 1 | 2 | 3 | null;
+    is_active: boolean;
   }>) {
     return apiJson(`${BASE_URL}/api/subjects/${id}/`, {
       method: 'PATCH',
@@ -573,6 +662,7 @@ class ScheduleService {
     program: string | null;
     year_level: number | null;
     term: number | null;
+    is_active: boolean;
   }>) {
     return apiJson(`${BASE_URL}/api/sections/${id}/`, {
       method: 'PATCH',
@@ -614,6 +704,7 @@ class ScheduleService {
     max_daily_hours: number;
     max_consecutive: number;
     department_head: boolean;
+    is_active: boolean;
   }>) {
     return apiJson(`${BASE_URL}/api/profs/${id}/`, {
       method: 'PATCH',
@@ -737,7 +828,11 @@ class ScheduleService {
     return data;
   }
 
-  async createSectionSubject(payload: { section: number; subject: number }) {
+  async createSectionSubject(payload: {
+    section: number;
+    subject: number;
+    term?: number | null;
+  }) {
     const data: SectionSubject = await apiJson(
       `${BASE_URL}/api/section-subjects/`,
       {
@@ -761,6 +856,7 @@ class ScheduleService {
   async autoAssign(payload?: {
     term_id?: number | null;
     replace_auto?: boolean;
+    department_id?: number | null;
   }) {
     const data: AutoAssignResult = await apiJson(
       `${BASE_URL}/api/schedules/auto-assign/`,
@@ -895,7 +991,7 @@ class ScheduleService {
   /* ---------- Professor Availability ---------- */
 
   async getProfessorAvailability(): Promise<AvailabilityWindow[]> {
-    const data: AvailabilityWindow[] = await apiJson(
+    const data = await apiAllPages<AvailabilityWindow>(
       `${BASE_URL}/api/professor/availability/`
     );
     return data;

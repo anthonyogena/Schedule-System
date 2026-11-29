@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from catalog.models import Department
+
 from .models import (
     AcademicTerm,
     Assignment,
@@ -13,6 +15,7 @@ from .models import (
     ScheduleRun,
     get_mode_duration,
 )
+from .services.auto_assign import programs_for_department
 
 from django.db import transaction
 
@@ -160,8 +163,17 @@ class AvailabilityWindowSerializer(serializers.ModelSerializer):
             "end_time",
             "is_preferred",
         ]
+        # The professor-scoped endpoint injects the owner in perform_create.
+        extra_kwargs = {"prof": {"required": False}}
 
     def validate(self, attrs):
+        prof = attrs.get("prof", getattr(self.instance, "prof", None))
+        if prof is None:
+            user = getattr(self.context.get("request"), "user", None)
+            if user is None or not hasattr(user, "prof"):
+                raise serializers.ValidationError(
+                    {"prof": "This field is required."}
+                )
         start = attrs.get("start_time", getattr(self.instance, "start_time", None))
         end = attrs.get("end_time", getattr(self.instance, "end_time", None))
         if start is not None and end is not None and start >= end:
@@ -237,9 +249,8 @@ class ScheduledClassSerializer(serializers.ModelSerializer):
     room_name = serializers.SerializerMethodField()
     end_time = serializers.TimeField(read_only=True)
     mode_display = serializers.CharField(source="get_mode_display", read_only=True)
-    department_name = serializers.CharField(
-        source="assignment.prof.department.name", read_only=True, allow_null=True
-    )
+    department_id = serializers.SerializerMethodField()
+    department_name = serializers.SerializerMethodField()
 
     class Meta:
         model = ScheduledClass
@@ -263,9 +274,35 @@ class ScheduledClassSerializer(serializers.ModelSerializer):
             "duration_slots",
             "mode",
             "mode_display",
+            "department_id",
             "department_name",
             "term",
         ]
+
+    def _program_department_map(self):
+        mapping = self.context.get("_program_department_map")
+        if mapping is None:
+            mapping = {}
+            for department in Department.objects.all():
+                for program in programs_for_department(department.name):
+                    mapping.setdefault(program, department)
+            self.context["_program_department_map"] = mapping
+        return mapping
+
+    def _resolved_department(self, obj):
+        section = obj.assignment.section
+        department = self._program_department_map().get(
+            (section.program or "").upper()
+        )
+        return department or obj.assignment.prof.department
+
+    def get_department_id(self, obj):
+        department = self._resolved_department(obj)
+        return department.id if department else None
+
+    def get_department_name(self, obj):
+        department = self._resolved_department(obj)
+        return department.name if department else None
 
     def get_assignment_label(self, obj):
         return str(obj.assignment)

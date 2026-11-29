@@ -27,7 +27,7 @@ export default function TeacherRoomPage() {
     return resolvedRooms.filter(
       (room) =>
         room.name.toLowerCase().includes(query) ||
-        room.building.toLowerCase().includes(query) ||
+        (room.building ?? '').toLowerCase().includes(query) ||
         room.department_name?.toLowerCase().includes(query)
     );
   }, [resolvedRooms, filter]);

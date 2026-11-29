@@ -32,7 +32,6 @@ from .views import (
     ProfessorMyAssignmentsView,
     ProfessorScheduleView,
     ProfessorScheduleConflictsView,
-    ProfessorAvailabilityViewSet,
     ProfessorBusyBlockViewSet,
     PublicTermsView,
     PublicTermScheduleView,
@@ -47,7 +46,6 @@ from .views import (
 )
 
 router = SimpleRouter()
-router.register("professor/availability", ProfessorAvailabilityViewSet, basename="professor-availability")
 router.register("professor/busy-blocks", ProfessorBusyBlockViewSet, basename="professor-busy-blocks")
 
 urlpatterns = [

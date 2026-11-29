@@ -45,7 +45,9 @@ def build_scenario(term=None) -> Scenario:
     meeting_id = 1
     for assignment in Assignment.objects.select_related(
         "prof__department", "subject", "section"
-    ).prefetch_related("meetings").filter(term=term):
+    ).prefetch_related("meetings").filter(
+        term=term, section__is_active=True, subject__is_active=True
+    ):
         headcount = assignment.section.headcount
         department = (
             assignment.prof.department.name if assignment.prof.department else ""
@@ -136,6 +138,8 @@ def build_scenario_from_published_preferences(term=None) -> Scenario:
         # Imported preferred-subject rows have no section/meetings and cannot
         # be placed; ignore them instead of crashing on pref.section.
         section__isnull=False,
+        section__is_active=True,
+        subject__is_active=True,
     ).select_related(
         "professor__department", "professor__user", "subject", "section"
     )

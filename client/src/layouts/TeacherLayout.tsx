@@ -5,7 +5,6 @@ import {
   Calendar,
   CalendarCheck,
   LayoutDashboard,
-  Users,
   Settings,
 } from 'lucide-react';
 import { AppShell, type AppNavItem } from '../components/layout/AppShell';
@@ -65,12 +64,15 @@ export default function TeacherLayout() {
       label: 'Rooms',
       to: `/teacher/${teacher}/rooms`,
     },
-    {
-      icon: Users,
-      label: 'Department',
-      to: `/teacher/${teacher}/department`,
-    },
   ];
+
+  if (user?.role === 'department_head') {
+    navItems.push({
+      icon: LayoutDashboard,
+      label: 'Department Head',
+      to: '/department-head',
+    });
+  }
 
   return (
     <AppShell

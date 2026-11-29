@@ -1,8 +1,10 @@
 import { Outlet } from 'react-router-dom';
 import {
   BookOpen,
+  Calendar,
   ClipboardList,
   LayoutDashboard,
+  Settings,
 } from 'lucide-react';
 import { AppShell, type AppNavItem } from '../components/layout/AppShell';
 import { useMe } from '../hooks/useAuth';
@@ -45,7 +47,23 @@ export default function DepartmentHeadLayout() {
       roleLabel='Department Head'
       logoIcon={LayoutDashboard}
       logoShape='circle'
-      navItems={navItems}
+      navItems={
+        user?.professor
+          ? [
+              ...navItems,
+              {
+                icon: Settings,
+                label: 'My Preferences',
+                to: '/department-head/my-preferences',
+              },
+              {
+                icon: Calendar,
+                label: 'My Schedules',
+                to: '/department-head/my-schedules',
+              },
+            ]
+          : navItems
+      }
       userInitials={userInitials}
       userName={userName}
     >
