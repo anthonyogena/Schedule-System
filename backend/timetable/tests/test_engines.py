@@ -3,7 +3,7 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from timetable.engines import run
-from timetable.engines.constraints import hard_violations, soft_violations
+from timetable.engines.constraints import hard_violations
 from timetable.engines.backtracking import backtracking
 from timetable.engines.min_conflicts import _conflicted_meetings
 from timetable.engines.scenario import (
@@ -15,7 +15,7 @@ from timetable.engines.scenario import (
     room_type_from_name,
 )
 from timetable.engines.scoring import soft_score
-from timetable.engines.slots import _daily_used
+from timetable.engines.slots import _daily_used, legal_rooms
 
 
 def _meeting(
@@ -171,6 +171,22 @@ class MinConflictsEngineTests(SimpleTestCase):
             for mid in range(1, 6)
         }
         self.assertTrue(_conflicted_meetings(scenario, placed))
+
+    def test_min_conflicts_leaves_double_booked_meeting_unplaced(self):
+        # One professor, one 1-hour window, one room: only one meeting can fit.
+        meetings = [
+            _meeting(1, prof_id=1, section_id=1),
+            _meeting(2, prof_id=1, section_id=2),
+        ]
+        scenario = Scenario(
+            rooms=[_room(1)],
+            meetings=meetings,
+            availability=[Availability(prof_id=1, day=0, start=8 * 60, end=9 * 60)],
+        )
+        result = run("min_conflicts", scenario, seed=0)
+
+        self.assertFalse(any("double-booked" in v for v in result.violations))
+        self.assertTrue(result.unplaced)
 
 
 class ConstraintValidationTests(SimpleTestCase):
@@ -391,14 +407,13 @@ class RoomTypeTests(SimpleTestCase):
         self.assertEqual(room_type_from_name("CS Lecture Room 1"), "lecture")
         self.assertEqual(room_type_from_name("R201"), "general")
 
-    def test_lab_meeting_falls_back_to_general_room(self):
+    def test_lab_meeting_never_falls_back_to_general_room(self):
         for algorithm in ("greedy", "backtracking", "min_conflicts"):
             with self.subTest(algorithm=algorithm):
                 result = run(algorithm, _room_type_scenario("lab", "R201"), seed=0)
-                self.assertTrue(result.feasible, result.violations)
-                self.assertEqual(len(result.classes), 1)
-                self.assertTrue(result.warnings)
-                self.assertTrue(any("fallback" in w.lower() for w in result.warnings))
+                self.assertFalse(result.feasible)
+                self.assertTrue(result.unplaced)
+                self.assertEqual(len(result.classes), 0)
 
     def test_lab_meeting_is_placed_in_laboratory(self):
         for algorithm in ("greedy", "backtracking", "min_conflicts"):
@@ -422,8 +437,7 @@ class RoomTypeTests(SimpleTestCase):
         result = run("greedy", _room_type_scenario("sync", "R201"))
         self.assertTrue(result.feasible, result.violations)
 
-    def test_lab_in_general_room_reported_as_warning(self):
+    def test_lab_in_general_room_is_not_a_legal_room(self):
         scenario = _room_type_scenario("lab", "R201")
-        placed = {1: Placement(meeting_id=1, day=0, start=8 * 60, room_id=1)}
-        warnings = soft_violations(scenario, placed)
-        self.assertTrue(any("fallback" in w.lower() for w in warnings), warnings)
+        self.assertEqual(legal_rooms(scenario, scenario.meetings[0]), [])
+

@@ -271,7 +271,7 @@ def count_conflicts(
         if (
             other.prof_id == meeting.prof_id
             or other.section_id == meeting.section_id
-            or placement.room_id == room_id
+            or (room_id is not None and placement.room_id == room_id)
         ):
             conflicts += 1
     return conflicts

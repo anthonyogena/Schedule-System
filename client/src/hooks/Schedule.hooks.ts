@@ -977,15 +977,25 @@ export function useCompareAlgorithms() {
 
 const BACKEND_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
 
+const fetchConflicts = async (runId: number) => {
+  const response = await fetch(
+    `${BACKEND_URL}/api/admin/schedules/runs/${runId}/conflicts/`,
+  );
+  if (!response.ok) throw new Error('Failed to fetch conflicts');
+  return response.json();
+};
+
 export function useGetConflicts() {
   return useMutation({
-    mutationFn: async (runId: number) => {
-      const response = await fetch(
-        `${BACKEND_URL}/api/admin/schedules/runs/${runId}/conflicts/`,
-      );
-      if (!response.ok) throw new Error('Failed to fetch conflicts');
-      return response.json();
-    },
+    mutationFn: fetchConflicts,
+  });
+}
+
+export function useRunConflicts(runId: number | null | undefined) {
+  return useQuery({
+    queryKey: ['run-conflicts', runId],
+    queryFn: () => fetchConflicts(runId as number),
+    enabled: !!runId,
   });
 }
 

@@ -250,6 +250,7 @@ export default function RegistrarScheduleManagementPage() {
   });
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
 
   const [file, setFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -305,6 +306,16 @@ export default function RegistrarScheduleManagementPage() {
 
     return () => clearInterval(interval);
   }, [isGenerating]);
+
+  useEffect(() => {
+    if (!generateResult) return;
+    resultRef.current?.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? 'auto'
+        : 'smooth',
+      block: 'start',
+    });
+  }, [generateResult]);
 
   const triggerPreview = (
     targetFile: File,
@@ -914,8 +925,14 @@ export default function RegistrarScheduleManagementPage() {
                           days
                         </span>{' '}
                         accepts multi-day patterns (
-                        <span className='font-mono text-text-primary'>MWF</span>,{' '}
-                        <span className='font-mono text-text-primary'>TTH</span>,{' '}
+                        <span className='font-mono text-text-primary'>
+                          MON,WED,FRI
+                        </span>
+                        ,{' '}
+                        <span className='font-mono text-text-primary'>
+                          TUE,THU
+                        </span>
+                        ,{' '}
                         <span className='font-mono text-text-primary'>
                           MON,WED
                         </span>
@@ -1441,9 +1458,11 @@ export default function RegistrarScheduleManagementPage() {
               id='schedule-algorithm'
               label='Algorithm'
               value={algorithm}
-              onChange={(event) =>
-                setAlgorithm(event.target.value as typeof algorithm)
-              }
+              onChange={(event) => {
+                const next = event.target.value as typeof algorithm;
+                setAlgorithm(next);
+                if (next === 'min_conflicts') setTimeLimitS(10);
+              }}
             >
               <option value='greedy'>Greedy</option>
               <option value='min_conflicts'>Min conflicts</option>
@@ -1458,6 +1477,7 @@ export default function RegistrarScheduleManagementPage() {
                 setTimeLimitS(event.target.value ? Number(event.target.value) : null)
               }
             >
+              <option value='10'>10 seconds</option>
               <option value='30'>30 seconds</option>
               <option value='60'>60 seconds</option>
               <option value='120'>120 seconds</option>
@@ -1501,7 +1521,10 @@ export default function RegistrarScheduleManagementPage() {
           {generateError && <Alert tone='danger'>{generateError}</Alert>}
 
           {generateResult && (
-            <div className='space-y-4 rounded-card border border-border bg-surface p-4 sm:p-5'>
+            <div
+              ref={resultRef}
+              className='space-y-4 rounded-card border border-border bg-surface p-4 sm:p-5'
+            >
               <div className='flex flex-wrap items-center gap-2'>
                 <h3 className='mr-auto text-h3 text-text-primary'>
                   Generation results
@@ -1512,6 +1535,13 @@ export default function RegistrarScheduleManagementPage() {
                 >
                   {generateResult.feasible ? 'Feasible' : 'Infeasible'}
                 </Badge>
+                <IconButton
+                  label='Dismiss generation results'
+                  size='sm'
+                  onClick={() => setGenerateResult(null)}
+                >
+                  <X size={16} aria-hidden='true' />
+                </IconButton>
               </div>
 
               <dl className='grid grid-cols-2 gap-3 sm:grid-cols-3'>

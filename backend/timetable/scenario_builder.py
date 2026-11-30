@@ -37,6 +37,9 @@ def build_scenario(term=None) -> Scenario:
             capacity=r.capacity,
             department=r.department.name if r.department else "",
             building=r.building or "",
+            # Default/imported rooms infer their type from the name; only an
+            # explicit lecture/laboratory choice overrides that.
+            room_type=r.room_type if r.room_type in ("lecture", "laboratory") else "",
         )
         for r in Room.objects.select_related("department")
     ]
@@ -125,6 +128,7 @@ def build_scenario_from_published_preferences(term=None) -> Scenario:
             capacity=r.capacity,
             department=r.department.name if r.department else "",
             building=r.building or "",
+            room_type=r.room_type if r.room_type in ("lecture", "laboratory") else "",
         )
         for r in Room.objects.select_related("department")
     ]

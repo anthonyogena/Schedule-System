@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Clock3, MapPin } from 'lucide-react';
-import { useSchedules } from '../../hooks/Schedule.hooks';
+import { useSchedules, useTerms } from '../../hooks/Schedule.hooks';
 import { useMe } from '../../hooks/useAuth';
 import {
   Alert,
@@ -39,6 +39,7 @@ const isAsynchronous = (schedule: Schedule) =>
 export default function TeacherSchedulesPage() {
   const { data: user } = useMe({ enabled: true });
   const teacherId = user?.professor?.id;
+  const { data: terms } = useTerms();
   const [dayFilter, setDayFilter] = useState<DayFilter>('all');
   const gridRef = useRef<HTMLDivElement>(null);
 
@@ -110,15 +111,15 @@ export default function TeacherSchedulesPage() {
     gridRef.current?.scrollTo({ top: 0, left: 0 });
   }, [schedules, dayFilter, startHour, endHour]);
 
-  const termLabel =
-    resolvedSchedules.length > 0
-      ? '1st Semester, 2026–2027'
-      : 'No active schedules';
+  const activeTerm = (terms ?? []).find((term) => term.is_active);
+  const termLabel = activeTerm?.name ?? 'No active term';
 
   return (
     <section className='w-full space-y-6'>
       <PageHeader
-        eyebrow='Teacher'
+        eyebrow={
+          user?.role === 'department_head' ? 'Department Head' : 'Teacher'
+        }
         title='My schedules'
         description={termLabel}
       />

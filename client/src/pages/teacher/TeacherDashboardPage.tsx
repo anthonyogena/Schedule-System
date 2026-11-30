@@ -1,7 +1,7 @@
 import { BookOpen, CalendarDays, Clock } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 
-import { useCourseAssignments, useSchedules } from '../../hooks/Schedule.hooks';
+import { useCourseAssignments, useSchedules, useTerms } from '../../hooks/Schedule.hooks';
 import { useMe } from '../../hooks/useAuth';
 import DashboardCourseCard from './components/DashboardCourseCard';
 import {
@@ -27,6 +27,8 @@ export default function TeacherDashboard() {
     teacherId,
     enabled: !!teacherId,
   });
+  const { data: terms } = useTerms();
+  const activeTerm = (terms ?? []).find((term) => term.is_active);
 
   const resolvedAssignments = assignments ?? [];
   const resolvedSchedules = schedules ?? [];
@@ -43,7 +45,7 @@ export default function TeacherDashboard() {
       <PageHeader
         eyebrow='Teacher'
         title='Dashboard'
-        description='1st semester, 2026 to 2027'
+        description={activeTerm?.name ?? 'No active term'}
       />
 
       {loading ? (

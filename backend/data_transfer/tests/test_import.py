@@ -402,6 +402,8 @@ class ImportCommitTests(ImportTestCase):
         self.assertTrue(Department.objects.filter(name="Math").exists())
         self.assertTrue(Room.objects.filter(name="M101").exists())
         self.assertTrue(Subject.objects.filter(code="MATH101").exists())
+        # 0/0 hours default to the unit count on import.
+        self.assertEqual(Subject.objects.get(code="MATH101").lec_hours, 3)
         self.assertTrue(Section.objects.filter(name="MATH-1A").exists())
         self.assertEqual(
             Section.objects.get(name="MATH-1A").headcount,
@@ -1079,6 +1081,9 @@ class ImportTemplateTests(ImportTestCase):
             ws = wb[sheet_name]
             self.assertEqual(ws.cell(row=1, column=1).value, "id")
 
+        for ws in wb.worksheets:
+            self.assertEqual(ws.sheet_view.topLeftCell, "A1", ws.title)
+
         # Headers only: no database rows and no sample rows.
         for sheet_name in ["Departments", "Subjects", "Sections"]:
             self.assertEqual(wb[sheet_name].max_row, 1)
@@ -1121,6 +1126,8 @@ class ImportTemplateTests(ImportTestCase):
         )
         for statement in REQUIRED_INSTRUCTION_STATEMENTS:
             self.assertIn(statement, instructions_blob)
+        self.assertIn("MON,WED,FRI", instructions_blob)
+        self.assertIn("TUE,THU", instructions_blob)
 
     def test_data_transfer_template_defaults_to_xlsx(self):
         self.auth(self.reg_token)

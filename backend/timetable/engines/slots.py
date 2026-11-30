@@ -133,13 +133,13 @@ def department_ok(scenario: Scenario, meeting: Meeting, room: RoomRef) -> bool:
 def room_type_ok(meeting: Meeting, room: RoomRef) -> bool:
     """True when the room type can host this meeting's mode.
 
-    Laboratory meetings prefer a laboratory but can fall back to general.
-    Synchronous meetings need a lecture or general room.
+    Laboratory meetings need a laboratory room; they never fall back to a
+    general lecture room. Synchronous meetings need a lecture or general room.
     Asynchronous meetings are unrestricted.
     """
     mode = (meeting.mode or "").casefold()
     if mode in ("lab", "laboratory"):
-        return room.room_type in (ROOM_TYPE_LABORATORY, ROOM_TYPE_GENERAL)
+        return room.room_type == ROOM_TYPE_LABORATORY
     if mode in ("sync", "synchronous"):
         return room.room_type in (ROOM_TYPE_LECTURE, ROOM_TYPE_GENERAL)
     return True

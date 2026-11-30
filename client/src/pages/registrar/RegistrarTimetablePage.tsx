@@ -18,6 +18,7 @@ import {
   useSections,
   useRooms,
   useDepartments,
+  useRunConflicts,
 } from '../../hooks/Schedule.hooks';
 import {
   useDeleteScheduledClass,
@@ -90,6 +91,35 @@ const DURATION_OPTIONS = [1, 2, 3];
 
 type DayFilter = 'all' | '0' | '1' | '2' | '3' | '4';
 
+type ConflictEntry = {
+  class_id?: number;
+  classes?: Array<{ id: number }>;
+};
+type ConflictDetails = Record<string, ConflictEntry[]>;
+
+const CONFLICT_LABELS: Record<string, string> = {
+  room_conflicts: 'Room double-bookings',
+  professor_conflicts: 'Professor double-bookings',
+  section_conflicts: 'Section double-bookings',
+  capacity_violations: 'Rooms too small',
+  availability_violations: 'Outside availability',
+  consecutive_violations: 'Consecutive hours',
+  daily_hours_violations: 'Daily hours',
+};
+
+const conflictClassIds = (details: ConflictDetails | undefined) => {
+  const ids = new Set<number>();
+  Object.values(details ?? {}).forEach((entries) =>
+    entries.forEach((entry) => {
+      if (entry.class_id) ids.add(entry.class_id);
+      entry.classes?.forEach((item) => {
+        if (item.id) ids.add(item.id);
+      });
+    })
+  );
+  return ids;
+};
+
 const formatTime = (value: string | null) =>
   value ? value.replace(/:00$/, '').slice(0, 5) : '—';
 
@@ -159,6 +189,14 @@ export default function RegistrarTimetablePage() {
   const campusScheduleList = campusSchedules ?? [];
   const totalClasses = campusScheduleList.length;
   const runId = scheduleList[0]?.run ?? null;
+
+  const { data: conflictDetails } = useRunConflicts(runId);
+  const conflicts = conflictDetails as ConflictDetails | undefined;
+  const conflictingClassIds = conflictClassIds(conflicts);
+  const conflictTotal = Object.values(conflicts ?? {}).reduce(
+    (total, entries) => total + entries.length,
+    0
+  );
 
   const normalizedSearch = search.trim().toLowerCase();
   const searchedSchedules = scheduleList.filter((schedule) => {
@@ -414,6 +452,24 @@ export default function RegistrarTimetablePage() {
         </Alert>
       )}
 
+      {conflictTotal > 0 && (
+        <Alert tone='danger' title='Timetable conflicts'>
+          <p>
+            {conflictTotal} conflict{conflictTotal === 1 ? '' : 's'} found in the
+            active run. Conflicting rows are highlighted below.
+          </p>
+          <ul className='mt-1 list-disc space-y-1 pl-4'>
+            {Object.entries(conflicts ?? {})
+              .filter(([, entries]) => entries.length > 0)
+              .map(([key, entries]) => (
+                <li key={key}>
+                  {CONFLICT_LABELS[key] ?? key}: {entries.length}
+                </li>
+              ))}
+          </ul>
+        </Alert>
+      )}
+
       <div className='space-y-3 rounded-card border border-border bg-surface p-3 sm:p-4'>
             <div className='flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between'>
               <div className='flex flex-col gap-3 sm:flex-row sm:items-end'>
@@ -518,7 +574,14 @@ export default function RegistrarTimetablePage() {
                       {filteredSchedules.map((schedule) => {
                         const subject = splitSubject(schedule.subject_label);
                         return (
-                          <TR key={schedule.id}>
+                          <TR
+                            key={schedule.id}
+                            className={
+                              conflictingClassIds.has(schedule.id)
+                                ? 'bg-danger-soft/40'
+                                : undefined
+                            }
+                          >
                             <TD className='whitespace-nowrap text-text-secondary'>
                               {DAY_LABELS[schedule.day ?? 0]}
                             </TD>
@@ -600,7 +663,13 @@ export default function RegistrarTimetablePage() {
                           const subject = splitSubject(schedule.subject_label);
                           return (
                             <li key={schedule.id}>
-                              <Card className='p-4'>
+                              <Card
+                                className={
+                                  conflictingClassIds.has(schedule.id)
+                                    ? 'border-danger/40 bg-danger-soft/40 p-4'
+                                    : 'p-4'
+                                }
+                              >
                                 <div className='flex items-start justify-between gap-3'>
                                   <div className='min-w-0'>
                                     <p className='text-body font-semibold text-text-primary'>
