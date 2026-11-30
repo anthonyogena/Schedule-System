@@ -114,7 +114,7 @@ class ScenarioBuilderTests(TestCase):
         self.assertEqual(room_types["CS Lecture Room 1"], "lecture")
         self.assertEqual(room_types["R203"], "general")
 
-    def test_lab_meeting_falls_back_to_general_room(self):
+    def test_lab_meeting_is_unplaced_without_laboratory_room(self):
         from timetable.models import AvailabilityWindow
 
         self._assignment([("lab", 3)])
@@ -129,10 +129,10 @@ class ScenarioBuilderTests(TestCase):
         scenario = build_scenario()
         result = run("greedy", scenario)
 
-        self.assertTrue(result.feasible, result.violations)
-        self.assertEqual(len(result.classes), 1)
-        self.assertTrue(result.warnings)
-        self.assertTrue(any("fallback" in w.lower() for w in result.warnings))
+        # R201 is a general room; lab meetings never fall back to it.
+        self.assertFalse(result.feasible)
+        self.assertEqual(len(result.classes), 0)
+        self.assertTrue(result.unplaced)
 
     def test_lab_meeting_is_placed_when_laboratory_room_exists(self):
         from timetable.models import AvailabilityWindow

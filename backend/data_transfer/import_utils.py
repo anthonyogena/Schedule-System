@@ -188,7 +188,7 @@ TEMPLATE_COLUMN_GUIDE = {
         ("professor_email", "Required", "Professor's email (case-insensitive). Matches a professor already in the database or one created on the Professors sheet of this workbook."),
         ("subject_code", "Required", "Subject code (case-insensitive). Matches a subject already in the database or one created on the Subjects sheet of this workbook."),
         ("priority", "Optional", "Positive integer preference order for that professor. Leave blank to number the rows sequentially per professor."),
-        ("days", "Optional", "Meeting days. Use a multi-day pattern: MWF, TTH, MON,WED, MON-FRI, or single days MON..SAT. Leave days, start_time, and end_time blank for a subject-only preference."),
+        ("days", "Optional", "Meeting days. Use explicit codes: MON,WED,FRI, TUE,THU, MON,WED, MON-FRI, or single days MON..SAT. Leave days, start_time, and end_time blank for a subject-only preference."),
         ("start_time", "Optional", "Meeting start time in 24-hour HH:MM. Required together with days and end_time; must be before end_time."),
         ("end_time", "Optional", "Meeting end time in 24-hour HH:MM. Required together with days and start_time; must be after start_time."),
         ("mode", "Optional", "Delivery mode for the meeting: sync, lab, or async. Defaults to sync."),
@@ -219,7 +219,7 @@ TEMPLATE_GENERAL_NOTES = [
     "Professors are matched by email (case-insensitive): a new email creates the login account and profile; an existing email updates that professor. Passwords are never set or reset by an import.",
     "The 'department_name' columns (Rooms and Professors) are now the preferred way to link a department; the optional legacy 'department_id' column still works.",
     "ProfessorPreferences is optional: list one preferred subject per row. An active academic term is required when it has rows.",
-    "ProfessorPreferences meeting columns (days, start_time, end_time, mode) are optional: leave all of them blank for a legacy subject-only preference, or fill days+start_time+end_time together. Days accepts MWF, TTH, MON,WED, or MON-FRI; times are 24-hour HH:MM and start_time must be before end_time.",
+    "ProfessorPreferences meeting columns (days, start_time, end_time, mode) are optional: leave all of them blank for a legacy subject-only preference, or fill days+start_time+end_time together. Days accepts MON,WED,FRI, TUE,THU, MON,WED, or MON-FRI; times are 24-hour HH:MM and start_time must be before end_time.",
     "Legacy 9-sheet workbooks that also include Assignments, Meetings, Availability, and BusyBlocks sheets are still accepted on upload.",
 ]
 
@@ -897,7 +897,7 @@ class ImportProcessor:
                             if parse_days(val) is None:
                                 result.valid = False
                                 result.errors.append(
-                                    ImportError(sheet_name, row_num, col, f"Invalid days '{val}'. Use MWF, TTH, MON,WED, MON-FRI, or MON..SAT")
+                                    ImportError(sheet_name, row_num, col, f"Invalid days '{val}'. Use MON,WED,FRI, TUE,THU, MON,WED, MON-FRI, or MON..SAT")
                                 )
                     elif sheet_name == "ProfessorPreferences" and col in ("start_time", "end_time"):
                         if val is not None and str(val).strip() != "":
@@ -1965,6 +1965,11 @@ class ImportProcessor:
                         subject_defaults,
                         pk=row.get("id"),
                     )
+                    # 0/0 hours are unset: fall back to the unit count so the
+                    # solver and catalog agree on the subject's load.
+                    if obj.lec_hours == 0 and obj.lab_hours == 0:
+                        obj.lec_hours = obj.units or 1
+                        obj.save(update_fields=["lec_hours"])
                     if created:
                         result.summary["creates"] += 1
                     else:
@@ -2532,6 +2537,9 @@ class ImportProcessor:
         self._write_instructions_sheet(
             instructions, header_fill, header_font, section_fill, section_font
         )
+
+        for ws in wb.worksheets:
+            ws.sheet_view.topLeftCell = "A1"
 
         buf = io.BytesIO()
         wb.save(buf)

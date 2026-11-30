@@ -126,6 +126,7 @@ export function useUpdateScheduledClass() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['registrar-all-schedules'] });
       queryClient.invalidateQueries({ queryKey: ['schedules'] });
+      queryClient.invalidateQueries({ queryKey: ['run-conflicts'] });
     },
   });
 }
@@ -144,6 +145,7 @@ export function useDeleteScheduledClass() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['registrar-all-schedules'] });
       queryClient.invalidateQueries({ queryKey: ['schedules'] });
+      queryClient.invalidateQueries({ queryKey: ['run-conflicts'] });
     },
   });
 }
@@ -157,6 +159,7 @@ export function useClearScheduledClasses() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['registrar-all-schedules'] });
       queryClient.invalidateQueries({ queryKey: ['schedules'] });
+      queryClient.invalidateQueries({ queryKey: ['run-conflicts'] });
     },
   });
 }

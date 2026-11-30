@@ -11,7 +11,7 @@ from typing import Dict, Optional
 
 from .constraints import count_conflicts, hard_violations
 from .scenario import Meeting, Placement, Scenario
-from .slots import legal_rooms, legal_time_slots
+from .slots import legal_rooms, legal_time_slots, minutes, overlaps
 
 
 def _is_async(meeting: Meeting) -> bool:
@@ -78,6 +78,39 @@ def _conflicted_meetings(scenario: Scenario, placed: Dict[int, Placement]) -> li
     return list(conflicted)
 
 
+def _violates_non_overlap(
+    scenario: Scenario,
+    kept: Dict[int, Placement],
+    meeting: Meeting,
+    placement: Placement,
+) -> bool:
+    """True when this placement would double-book a prof, section, or room."""
+    duration = minutes(scenario, meeting.duration_slots)
+    meeting_map = scenario.meeting_map()
+    for other_id, other in kept.items():
+        if other.day != placement.day:
+            continue
+        other_meeting = meeting_map[other_id]
+        other_duration = minutes(scenario, other_meeting.duration_slots)
+        if not overlaps(
+            placement.start,
+            placement.start + duration,
+            other.start,
+            other.start + other_duration,
+        ):
+            continue
+        if (
+            other_meeting.prof_id == meeting.prof_id
+            or other_meeting.section_id == meeting.section_id
+            or (
+                placement.room_id is not None
+                and placement.room_id == other.room_id
+            )
+        ):
+            return True
+    return False
+
+
 def min_conflicts(
     scenario: Scenario,
     time_limit_s: float = 30.0,
@@ -134,4 +167,12 @@ def min_conflicts(
                 meeting_id=meeting_id, day=day, start=start, room_id=room_id
             )
 
-    return placed
+    # Guarantee hard non-overlap: a meeting that cannot avoid a prof/section/
+    # room clash stays unplaced instead of being written as a double booking.
+    kept: Dict[int, Placement] = {}
+    for meeting_id in sorted(placed):
+        meeting = meeting_map[meeting_id]
+        placement = placed[meeting_id]
+        if not _violates_non_overlap(scenario, kept, meeting, placement):
+            kept[meeting_id] = placement
+    return kept
