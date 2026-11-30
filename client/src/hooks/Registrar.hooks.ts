@@ -51,10 +51,9 @@ export function useCreateRegistrarSchedule() {
     mutationFn: (payload: ScheduleCreatePayload) =>
       scheduleService.createSchedule(payload),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['registrar-all-schedules'] });
-      queryClient.invalidateQueries({ queryKey: ['registrar-all-assignments'] });
-      queryClient.invalidateQueries({ queryKey: ['schedules'] });
-      queryClient.invalidateQueries({ queryKey: ['course-assignments'] });
+      invalidateScheduleData(queryClient);
+      queryClient.invalidateQueries({ queryKey: ['run-conflicts'] });
+      queryClient.invalidateQueries({ queryKey: ['schedule-runs'] });
     },
   });
 }
@@ -66,8 +65,16 @@ export function useCreateAssignment() {
     mutationFn: (payload: CreateAssignmentPayload) =>
       scheduleService.createAssignment(payload),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['registrar-all-assignments'] });
-      queryClient.invalidateQueries({ queryKey: ['course-assignments'] });
+      for (const key of [
+        'registrar-all-assignments',
+        'all-assignments',
+        'course-assignments',
+        'registrar-course-assignments',
+        'schedules',
+        'registrar-all-schedules',
+      ]) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
     },
   });
 }

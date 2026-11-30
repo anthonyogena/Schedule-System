@@ -24,11 +24,14 @@ import {
   useImportPreview,
   useImportTemplate,
   useRollbackImportBatch,
+  useRunConflicts,
   useTerms,
 } from '../../hooks/Schedule.hooks';
 import {
   useGenerateSchedule,
   usePublishRun,
+  useResolveUnplaced,
+  useUnplacedOptions,
 } from '../../hooks/GenerateManagement.hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import { useMe } from '../../hooks/useAuth';
@@ -46,6 +49,7 @@ import {
   EmptyState,
   IconButton,
   LinkButton,
+  Modal,
   PageHeader,
   SegmentedControl,
   SelectField,
@@ -65,6 +69,8 @@ import type {
   ImportBatch,
   ImportPreviewItem,
   ImportPreviewResponse,
+  UnplacedMeeting,
+  UnplacedOption,
 } from '../../types/Types';
 
 const ALLOWED_EXTENSIONS = ['.xlsx', '.xls', '.csv'];
@@ -296,6 +302,27 @@ export default function RegistrarScheduleManagementPage() {
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [published, setPublished] = useState(false);
+  const [resolvingMeeting, setResolvingMeeting] =
+    useState<UnplacedMeeting | null>(null);
+  const [selectedOption, setSelectedOption] =
+    useState<UnplacedOption | null>(null);
+  const [allowGeneral, setAllowGeneral] = useState(false);
+  const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
+
+  const resolveUnplaced = useResolveUnplaced();
+  const unplacedOptions = useUnplacedOptions(
+    generateResult?.run_id,
+    resolvingMeeting?.meeting_id ?? null,
+    allowGeneral
+  );
+  const { data: conflictDetails, isPending: conflictsPending } =
+    useRunConflicts(generateResult?.run_id);
+  const conflictBuckets = (conflictDetails ?? {}) as Record<string, unknown[]>;
+  const hardOverlaps = [
+    'room_conflicts',
+    'professor_conflicts',
+    'section_conflicts',
+  ].reduce((total, key) => total + (conflictBuckets[key]?.length ?? 0), 0);
 
   useEffect(() => {
     if (!isGenerating) return;
@@ -548,12 +575,65 @@ export default function RegistrarScheduleManagementPage() {
     });
   };
 
-  const handlePublish = () => {
+  const handlePublish = (allowPartial = false) => {
     if (!generateResult?.run_id) return;
-    publishRun.mutate(generateResult.run_id, {
-      onSuccess: () => setPublished(true),
-      onError: () => setGenerateError('Unable to publish schedule.'),
-    });
+    publishRun.mutate(
+      { runId: generateResult.run_id, allowPartial },
+      {
+        onSuccess: () => {
+          setPublished(true);
+          setPublishConfirmOpen(false);
+          setGenerateError(null);
+        },
+        onError: (error: Error) => {
+          setPublishConfirmOpen(false);
+          setGenerateError(error.message || 'Unable to publish schedule.');
+        },
+      }
+    );
+  };
+
+  const handleResolveUnplaced = () => {
+    if (!generateResult?.run_id || !resolvingMeeting || !selectedOption) return;
+    resolveUnplaced.mutate(
+      {
+        runId: generateResult.run_id,
+        meetingId: resolvingMeeting.meeting_id,
+        payload: {
+          day: selectedOption.day,
+          start_time: selectedOption.start_time,
+          room_id: selectedOption.room_id,
+          allow_general: allowGeneral,
+        },
+      },
+      {
+        onSuccess: (data) => {
+          setGenerateResult((current) => {
+            if (!current) return current;
+            const remaining = data.unplaced;
+            const otherViolations = current.violations.filter(
+              (violation) => !violation.toLowerCase().includes('not placed')
+            );
+            const violations = remaining.length
+              ? [
+                  ...otherViolations,
+                  `${remaining.length} meeting(s) not placed`,
+                ]
+              : otherViolations;
+            return {
+              ...current,
+              unplaced: remaining,
+              violations,
+              feasible:
+                remaining.length === 0 && otherViolations.length === 0,
+            };
+          });
+          setResolvingMeeting(null);
+          setSelectedOption(null);
+          setAllowGeneral(false);
+        },
+      }
+    );
   };
 
   if (isGenerating) {
@@ -726,13 +806,14 @@ export default function RegistrarScheduleManagementPage() {
               teachers, and assignments.
             </CardDescription>
           </div>
-          <div className='flex flex-wrap gap-2'>
+          <div className='grid w-full grid-cols-1 gap-2 sm:w-auto sm:grid-cols-2'>
             <Button
               variant='secondary'
               size='sm'
               onClick={() => handleDownloadTemplate('xlsx')}
               loading={importTemplate.isPending}
               icon={<Download size={14} aria-hidden='true' />}
+              className='w-full'
             >
               {importTemplate.isPending
                 ? 'Preparing…'
@@ -744,6 +825,7 @@ export default function RegistrarScheduleManagementPage() {
               onClick={() => handleDownloadTemplate('csv')}
               loading={importTemplate.isPending}
               icon={<Download size={14} aria-hidden='true' />}
+              className='w-full'
             >
               {importTemplate.isPending ? 'Preparing…' : 'Download Sample CSV'}
             </Button>
@@ -1363,6 +1445,8 @@ export default function RegistrarScheduleManagementPage() {
               description='Committed spreadsheets will appear here with summary counts and rollback controls.'
             />
           ) : (
+            <>
+            <div className='hidden md:block'>
             <TableContainer>
               <Table aria-label='Import batch history'>
                 <THead>
@@ -1426,6 +1510,60 @@ export default function RegistrarScheduleManagementPage() {
                 </TBody>
               </Table>
             </TableContainer>
+            </div>
+
+            <div className='space-y-3 md:hidden'>
+              {importBatches.map((batch) => {
+                const creates = batch.summary?.creates ?? 0;
+                const updates = batch.summary?.updates ?? 0;
+                const isRolledBack = batch.status === 'rolled_back';
+                return (
+                  <div
+                    key={batch.id}
+                    className='rounded-control border border-border bg-surface p-3'
+                  >
+                    <div className='flex items-start justify-between gap-2'>
+                      <div className='min-w-0'>
+                        <p className='truncate text-body-sm font-medium text-text-primary'>
+                          {batch.filename || `Batch #${batch.id}`}
+                        </p>
+                        {batch.uploaded_by && (
+                          <p className='truncate text-caption text-text-tertiary'>
+                            {batch.uploaded_by}
+                          </p>
+                        )}
+                      </div>
+                      <Badge
+                        tone={isRolledBack ? 'neutral' : 'success'}
+                        size='sm'
+                      >
+                        {isRolledBack ? 'Rolled back' : 'Committed'}
+                      </Badge>
+                    </div>
+                    <p className='mt-2 text-caption text-text-secondary'>
+                      {new Date(batch.created_at).toLocaleString()}
+                    </p>
+                    <p className='text-caption text-text-secondary'>
+                      {creates} new · {updates} updated
+                    </p>
+                    <Button
+                      variant='secondary'
+                      size='sm'
+                      className='mt-3 w-full'
+                      icon={<RotateCcw size={14} aria-hidden='true' />}
+                      disabled={isRolledBack || rollbackBatch.isPending}
+                      onClick={() => {
+                        setRollbackFeedback(null);
+                        setRollbackTarget(batch);
+                      }}
+                    >
+                      Rollback
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          </>
           )}
         </CardBody>
       </Card>
@@ -1627,9 +1765,50 @@ export default function RegistrarScheduleManagementPage() {
 
               {generateResult.unplaced.length > 0 && (
                 <Alert tone='warning' title='Unplaced meetings'>
-                  <ul className='list-disc space-y-1 pl-4'>
-                    {generateResult.unplaced.slice(0, 10).map((meeting, index) => (
-                      <li key={index}>{meeting}</li>
+                  <ul className='space-y-2'>
+                    {generateResult.unplaced.slice(0, 10).map((meeting) => (
+                      <li
+                        key={meeting.meeting_id}
+                        className='flex flex-wrap items-start justify-between gap-2'
+                      >
+                        <span>
+                          <span className='font-medium text-text-primary'>
+                            {meeting.subject_code} — {meeting.subject_name}
+                          </span>
+                          <span className='block text-caption text-text-secondary'>
+                            {meeting.section_name}
+                            {meeting.mode ? ` · ${meeting.mode}` : ''} ·{' '}
+                            {meeting.hours}h
+                          </span>
+                          <span className='block text-caption text-text-tertiary'>
+                            {meeting.reason}
+                          </span>
+                        </span>
+                        <span
+                          title={
+                            meeting.assignment_id <= 0
+                              ? 'This meeting has no saved assignment and cannot be placed.'
+                              : 'Place this meeting in a conflict-free slot'
+                          }
+                        >
+                          <Button
+                            size='sm'
+                            variant='secondary'
+                            disabled={
+                              meeting.assignment_id <= 0 ||
+                              resolveUnplaced.isPending
+                            }
+                            onClick={() => {
+                              resolveUnplaced.reset();
+                              setResolvingMeeting(meeting);
+                              setSelectedOption(null);
+                              setAllowGeneral(false);
+                            }}
+                          >
+                            Resolve
+                          </Button>
+                        </span>
+                      </li>
                     ))}
                   </ul>
                   {generateResult.unplaced.length > 10 && (
@@ -1654,26 +1833,159 @@ export default function RegistrarScheduleManagementPage() {
                       Review conflicts
                     </LinkButton>
                   )}
-                  {generateResult.feasible && (
+                  {published ? (
+                    <Button disabled className='w-full sm:w-auto'>
+                      Published
+                    </Button>
+                  ) : hardOverlaps === 0 &&
+                    generateResult.unplaced.length === 0 ? (
                     <Button
-                      onClick={handlePublish}
+                      onClick={() => handlePublish(false)}
                       loading={publishRun.isPending}
-                      disabled={published}
+                      disabled={conflictsPending}
                       className='w-full sm:w-auto'
                     >
-                      {published
-                        ? 'Published'
-                        : publishRun.isPending
-                          ? 'Publishing…'
-                          : 'Publish schedule'}
+                      {publishRun.isPending
+                        ? 'Publishing…'
+                        : 'Publish schedule'}
                     </Button>
-                  )}
+                  ) : hardOverlaps === 0 ? (
+                    <Button
+                      variant='secondary'
+                      onClick={() => setPublishConfirmOpen(true)}
+                      loading={publishRun.isPending}
+                      disabled={conflictsPending}
+                      className='w-full sm:w-auto'
+                    >
+                      Publish anyway
+                    </Button>
+                  ) : null}
                 </div>
               )}
             </div>
           )}
         </CardBody>
       </Card>
+
+      <ConfirmDialog
+        open={publishConfirmOpen}
+        onClose={() => setPublishConfirmOpen(false)}
+        onConfirm={() => handlePublish(true)}
+        title='Publish a partial schedule?'
+        description={`${generateResult?.unplaced.length ?? 0} meeting${
+          (generateResult?.unplaced.length ?? 0) === 1 ? '' : 's'
+        } could not be placed. Publishing now leaves them out of the timetable.`}
+        confirmLabel='Publish anyway'
+        loading={publishRun.isPending}
+      />
+
+      <Modal
+        open={Boolean(resolvingMeeting)}
+        onClose={() => {
+          if (!resolveUnplaced.isPending) {
+            resolveUnplaced.reset();
+            setResolvingMeeting(null);
+            setSelectedOption(null);
+            setAllowGeneral(false);
+          }
+        }}
+        title='Resolve unplaced meeting'
+        description={
+          resolvingMeeting
+            ? `${resolvingMeeting.subject_code} — ${resolvingMeeting.subject_name} · ${resolvingMeeting.section_name}`
+            : ''
+        }
+        size='md'
+        footer={
+          <>
+            <Button
+              variant='secondary'
+              onClick={() => {
+                setResolvingMeeting(null);
+                setSelectedOption(null);
+                setAllowGeneral(false);
+              }}
+              disabled={resolveUnplaced.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleResolveUnplaced}
+              loading={resolveUnplaced.isPending}
+              disabled={!selectedOption}
+            >
+              Place meeting
+            </Button>
+          </>
+        }
+      >
+        <div className='space-y-3'>
+          {resolvingMeeting && (
+            <p className='text-body-sm text-text-secondary'>
+              {resolvingMeeting.reason}
+            </p>
+          )}
+
+          {(unplacedOptions.data?.general_available || allowGeneral) && (
+            <label className='flex items-start gap-2 text-body-sm text-text-secondary'>
+              <input
+                type='checkbox'
+                checked={allowGeneral}
+                onChange={(event) => {
+                  setAllowGeneral(event.target.checked);
+                  setSelectedOption(null);
+                }}
+                className='mt-0.5 h-4 w-4 rounded border-border text-apple-green-600'
+              />
+              Allow a general room when no laboratory room is free
+            </label>
+          )}
+
+          {unplacedOptions.isPending ? (
+            <p className='text-body-sm text-text-secondary' role='status'>
+              Finding conflict-free slots…
+            </p>
+          ) : unplacedOptions.isError ? (
+            <Alert tone='danger'>Unable to load slot suggestions.</Alert>
+          ) : (unplacedOptions.data?.options.length ?? 0) === 0 ? (
+            <Alert tone='warning'>
+              No conflict-free slot found. Free a slot or allow a general room.
+            </Alert>
+          ) : (
+            <ul className='space-y-2'>
+              {unplacedOptions.data?.options.map((option) => (
+                <li
+                  key={`${option.day}-${option.start_time}-${option.room_id}`}
+                >
+                  <label className='flex cursor-pointer items-center gap-2 rounded-control border border-border bg-surface px-3 py-2 text-body-sm'>
+                    <input
+                      type='radio'
+                      name='unplaced-option'
+                      checked={
+                        selectedOption?.day === option.day &&
+                        selectedOption.start_time === option.start_time &&
+                        selectedOption.room_id === option.room_id
+                      }
+                      onChange={() => setSelectedOption(option)}
+                      className='text-apple-green-600'
+                    />
+                    <span>
+                      {option.day_display} {option.start_time}–
+                      {option.end_time} · {option.room_name}
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {resolveUnplaced.error && (
+            <Alert tone='danger'>
+              {(resolveUnplaced.error as Error).message}
+            </Alert>
+          )}
+        </div>
+      </Modal>
     </section>
   );
 }

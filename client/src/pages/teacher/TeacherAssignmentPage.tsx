@@ -1,5 +1,5 @@
 import { BookOpen } from 'lucide-react';
-import { useCourseAssignments, useSchedules } from '../../hooks/Schedule.hooks';
+import { useCourseAssignments, useSchedules, useTerms } from '../../hooks/Schedule.hooks';
 import { useMe } from '../../hooks/useAuth';
 import CourseCard from './components/CourseCard';
 import {
@@ -30,6 +30,8 @@ export default function TeacherAssignmentPage() {
     teacherId,
     enabled: !!teacherId,
   });
+  const { data: terms } = useTerms();
+  const activeTerm = (terms ?? []).find((term) => term.is_active);
 
   const resolvedAssignments = assignments ?? [];
   const resolvedSchedules = schedules ?? [];
@@ -42,7 +44,7 @@ export default function TeacherAssignmentPage() {
       <PageHeader
         eyebrow='Teacher'
         title='My assignments'
-        description='1st semester, 2026 to 2027'
+        description={activeTerm?.name ?? 'No active term'}
       />
 
       <div className='flex flex-wrap items-center gap-2'>

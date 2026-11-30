@@ -19,6 +19,7 @@ import {
   useAllSchedules,
 } from '../../hooks/Registrar.hooks';
 import { useExportSchedule } from '../../hooks/GenerateManagement.hooks';
+import { useTerms } from '../../hooks/Schedule.hooks';
 import { usePublishedPreferences, useGenerateFromPublished } from '../../hooks/Professor.hooks';
 import type {
   CourseAssignmentDetail,
@@ -71,6 +72,9 @@ export default function RegistrarDashboardPage() {
 
   const { data: publishedPreferences, refetch: refetchPublished } = usePublishedPreferences(undefined, { enabled: true });
   const generateFromPublishedMutation = useGenerateFromPublished();
+  const { data: terms } = useTerms();
+  const activeTerm = (terms ?? []).find((term) => term.is_active);
+  const termLabel = activeTerm?.name ?? 'No active term';
 
   const exportScheduleMutation = useExportSchedule();
   const [exportPanelOpen, setExportPanelOpen] = useState(false);
@@ -79,6 +83,11 @@ export default function RegistrarDashboardPage() {
   const [generatePanelOpen, setGeneratePanelOpen] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [generateError, setGenerateError] = useState<string | null>(null);
+  const [generateAlgorithm, setGenerateAlgorithm] = useState<
+    'greedy' | 'min_conflicts' | 'backtracking'
+  >('greedy');
+  const [generateTimeLimit, setGenerateTimeLimit] = useState(30);
+  const [generateForce, setGenerateForce] = useState(false);
   const [lastGenerateResult, setLastGenerateResult] = useState<GenerateFromPublishedResponse | null>(null);
 
   const loading = teachersLoading || assignmentsLoading || schedulesLoading;
@@ -136,7 +145,7 @@ export default function RegistrarDashboardPage() {
       <div className='space-y-6'>
         <PageHeader
           title='Registrar dashboard'
-          description='1st semester, 2026–2027'
+          description={termLabel}
         />
         <Alert
           tone='danger'
@@ -157,13 +166,14 @@ export default function RegistrarDashboardPage() {
     <div className='space-y-6'>
       <PageHeader
         title='Registrar dashboard'
-        description='1st semester, 2026–2027 · A snapshot of teaching load and schedule progress.'
+        description={`${termLabel} · A snapshot of teaching load and schedule progress.`}
         actions={
-          <>
+          <div className='grid w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:w-auto'>
             <LinkButton
               to='/registrar/master-data?tab=professors'
               variant='secondary'
               icon={<Plus size={17} aria-hidden='true' />}
+              className='w-full lg:w-auto'
             >
               Manage Teachers
             </LinkButton>
@@ -171,6 +181,7 @@ export default function RegistrarDashboardPage() {
               to='/registrar/timetable'
               variant='secondary'
               icon={<CalendarDays size={17} aria-hidden='true' />}
+              className='w-full lg:w-auto'
             >
               View timetable
             </LinkButton>
@@ -183,6 +194,7 @@ export default function RegistrarDashboardPage() {
               }}
               disabled={!runId}
               title={!runId ? 'No schedule data to export yet' : undefined}
+              className='w-full lg:w-auto'
             >
               Export
             </Button>
@@ -194,11 +206,12 @@ export default function RegistrarDashboardPage() {
                   setGenerateError(null);
                   setGeneratePanelOpen(true);
                 }}
+                className='w-full lg:w-auto'
               >
                 Generate from Published
               </Button>
             )}
-          </>
+          </div>
         }
       />
 
@@ -485,8 +498,15 @@ export default function RegistrarDashboardPage() {
             <div>
               <label className='block text-body-sm font-medium mb-1'>Algorithm</label>
               <select
-                value="greedy"
-                onChange={() => {}}
+                value={generateAlgorithm}
+                onChange={(e) =>
+                  setGenerateAlgorithm(
+                    e.target.value as
+                      | 'greedy'
+                      | 'min_conflicts'
+                      | 'backtracking'
+                  )
+                }
                 className='w-full p-3 border border-border-control rounded-control text-text-primary bg-surface focus:outline-none focus:ring-2 focus:ring-apple-green-400'
                 disabled={generating}
               >
@@ -500,16 +520,25 @@ export default function RegistrarDashboardPage() {
               <label className='block text-body-sm font-medium mb-1'>Time Limit (seconds)</label>
               <input
                 type='number'
-                defaultValue={30}
+                value={generateTimeLimit}
                 min={5}
                 max={300}
+                onChange={(e) =>
+                  setGenerateTimeLimit(Number(e.target.value) || 30)
+                }
                 className='w-full p-3 border border-border-control rounded-control text-text-primary bg-surface focus:outline-none focus:ring-2 focus:ring-apple-green-400'
                 disabled={generating}
               />
             </div>
 
             <label className='flex items-center gap-2 cursor-pointer'>
-              <input type='checkbox' className='text-apple-green-600' disabled={generating} />
+              <input
+                type='checkbox'
+                checked={generateForce}
+                onChange={(e) => setGenerateForce(e.target.checked)}
+                className='text-apple-green-600'
+                disabled={generating}
+              />
               <span className='text-body-sm text-text-secondary'>
                 Force generation even if feasibility check fails
               </span>
@@ -528,9 +557,9 @@ export default function RegistrarDashboardPage() {
                 setGenerateError(null);
                 try {
                   const result = await generateFromPublishedMutation.mutateAsync({
-                    algorithm: 'greedy',
-                    time_limit_s: 30,
-                    force: false,
+                    algorithm: generateAlgorithm,
+                    time_limit_s: generateTimeLimit,
+                    force: generateForce,
                   });
                   setLastGenerateResult(result);
                   setGeneratePanelOpen(false);

@@ -222,6 +222,7 @@ class ScheduleRunSerializer(serializers.ModelSerializer):
             "term",
             "published",
             "class_count",
+            "unplaced",
         ]
 
     def get_class_count(self, obj):

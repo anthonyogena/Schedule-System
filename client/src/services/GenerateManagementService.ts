@@ -2,8 +2,9 @@
 import type {
   GenerateSchedulePayload,
   GenerateScheduleResponse,
-  Schedule,
+  ResolveUnplacedResponse,
   ScheduledClass,
+  UnplacedOptionsResponse,
 } from '../types/Types';
 import { apiFetch, apiJson } from './http';
 
@@ -36,7 +37,10 @@ class GenerateManagementService {
     return data;
   }
 
-  async publishRun(runId: number): Promise<Schedule> {
+  async publishRun(
+    runId: number,
+    allowPartial = false
+  ): Promise<{ id: number; published: boolean; status: string; partial: boolean }> {
     const response = await apiFetch(
       `${BASE_URL()}/api/admin/schedules/runs/${runId}/publish/`,
       {
@@ -44,12 +48,53 @@ class GenerateManagementService {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ published: true }),
+        body: JSON.stringify({ published: true, allow_partial: allowPartial }),
       }
     );
 
     if (!response.ok) {
-      throw new Error('Unable to publish schedule');
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || 'Unable to publish schedule');
+    }
+
+    return await response.json();
+  }
+
+  async getUnplacedOptions(
+    runId: number,
+    meetingId: number,
+    allowGeneral: boolean
+  ): Promise<UnplacedOptionsResponse> {
+    const suffix = allowGeneral ? '?allow_general=1' : '';
+    return apiJson(
+      `${BASE_URL()}/api/admin/schedules/runs/${runId}/unplaced/${meetingId}/options/${suffix}`
+    );
+  }
+
+  async resolveUnplaced(
+    runId: number,
+    meetingId: number,
+    payload: {
+      day: number;
+      start_time: string;
+      room_id: number | null;
+      allow_general: boolean;
+    }
+  ): Promise<ResolveUnplacedResponse> {
+    const response = await apiFetch(
+      `${BASE_URL()}/api/admin/schedules/runs/${runId}/unplaced/${meetingId}/resolve/`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      }
+    );
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || 'Unable to place this meeting');
     }
 
     return await response.json();

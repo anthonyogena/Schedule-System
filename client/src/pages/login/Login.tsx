@@ -8,7 +8,6 @@ import {
   Eye,
   EyeOff,
   GraduationCap,
-  LockKeyhole,
   ShieldCheck,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -278,40 +277,40 @@ export default function Login() {
                         </IconButton>
                       }
                     />
-
-                    <div className='flex justify-end'>
-                      <button
-                        type='button'
-                        onClick={() => {
-                          setIsResetMode(true);
-                          setResetEmail(email);
-                          setError(null);
-                        }}
-                        className='rounded-control text-body-sm font-medium text-apple-green-700 transition-colors hover:text-apple-green-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-apple-green-600'
-                      >
-                        Forgot password?
-                      </button>
-                    </div>
                   </div>
 
                   <Button
                     type='submit'
                     loading={signIn.isPending}
-                    icon={<ArrowRight size={17} aria-hidden='true' />}
                     className='w-full'
                   >
-                    Sign in
+                    {signIn.isPending ? 'Logging in...' : 'Login'}
                   </Button>
                 </form>
               )}
             </div>
 
-            <div className='flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-tertiary px-6 py-3 text-caption text-text-secondary sm:px-8'>
-              <span className='inline-flex items-center gap-1.5'>
-                <LockKeyhole size={13} aria-hidden='true' />
-                Secure sign-in
-              </span>
-              <span>Need help? Contact the registrar</span>
+            <div className='flex items-center justify-between gap-2 border-t border-border bg-surface-tertiary px-6 py-3 text-caption text-text-secondary sm:px-8'>
+              <Link
+                to='/guide'
+                className='inline-flex min-h-9 items-center rounded-control font-medium text-apple-green-700 transition-colors hover:text-apple-green-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-apple-green-600'
+              >
+                Need help?
+              </Link>
+              {!isResetMode && (
+                <button
+                  type='button'
+                  onClick={() => {
+                    setIsResetMode(true);
+                    setResetEmail(email);
+                    setError(null);
+                    setResetStatus(null);
+                  }}
+                  className='inline-flex min-h-9 items-center rounded-control font-medium text-apple-green-700 transition-colors hover:text-apple-green-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-apple-green-600'
+                >
+                  Forgot password?
+                </button>
+              )}
             </div>
           </Card>
 
@@ -322,7 +321,7 @@ export default function Login() {
                   Quick Demo Access
                 </p>
                 <p className='mt-0.5 text-caption text-text-secondary'>
-                  Fills the demo email and password — then press Sign in.
+                  Fills the demo email and password — then press Login.
                 </p>
               </div>
               <div className='mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3'>

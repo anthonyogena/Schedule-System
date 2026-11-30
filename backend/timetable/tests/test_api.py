@@ -359,6 +359,146 @@ class ScheduleGenerateTests(ApiTestCase):
         self.assertEqual(response.data["class_count"], 0)
         self.assertTrue(response.data["unplaced"])
 
+    def _generate_unplaced_lab(self):
+        subject = Subject.objects.create(code="CC101", title="Intro", units=3)
+        section = Section.objects.create(name="BSIT-3A", headcount=30)
+        Room.objects.create(name="R101", capacity=40)
+        make_assignment(self.prof, subject, section, [("lab", 3)], term=self.term)
+        AvailabilityWindow.objects.create(
+            prof=self.prof, day=0, start_time=time(8, 0), end_time=time(17, 0)
+        )
+        self.auth(self.reg_token)
+        response = self.client.post(
+            "/api/schedules/generate", {"algorithm": "greedy", "force": True}
+        )
+        self.assertEqual(response.status_code, 201)
+        return response.data
+
+    def test_unplaced_entries_are_readable_and_persisted(self):
+        data = self._generate_unplaced_lab()
+        entry = data["unplaced"][0]
+
+        self.assertEqual(entry["subject_code"], "CC101")
+        self.assertEqual(entry["subject_name"], "Intro")
+        self.assertEqual(entry["section_name"], "BSIT-3A")
+        self.assertEqual(entry["mode"], "lab")
+        self.assertIn("laboratory room", entry["reason"])
+
+        run = ScheduleRun.objects.get(pk=data["run_id"])
+        self.assertEqual(run.unplaced, data["unplaced"])
+        detail = self.client.get(f"/api/schedules/runs/{run.pk}")
+        self.assertEqual(detail.data["unplaced"], data["unplaced"])
+
+    def test_unplaced_options_respect_room_type_and_override(self):
+        data = self._generate_unplaced_lab()
+        meeting_id = data["unplaced"][0]["meeting_id"]
+        url = (
+            f"/api/admin/schedules/runs/{data['run_id']}"
+            f"/unplaced/{meeting_id}/options/"
+        )
+
+        strict = self.client.get(url)
+        self.assertEqual(strict.status_code, 200)
+        self.assertEqual(strict.data["options"], [])
+        self.assertTrue(strict.data["general_available"])
+
+        override = self.client.get(f"{url}?allow_general=1")
+        self.assertEqual(override.status_code, 200)
+        self.assertTrue(override.data["options"])
+        self.assertEqual(override.data["options"][0]["room_name"], "R101")
+
+    def test_resolve_unplaced_creates_class_and_flips_status(self):
+        data = self._generate_unplaced_lab()
+        meeting_id = data["unplaced"][0]["meeting_id"]
+        Room.objects.create(name="LAB1", capacity=40)
+        base = f"/api/admin/schedules/runs/{data['run_id']}/unplaced/{meeting_id}"
+        url = f"{base}/resolve/"
+
+        options = self.client.get(f"{base}/options/")
+        self.assertEqual(options.status_code, 200)
+        self.assertTrue(options.data["options"])
+        chosen = options.data["options"][0]
+
+        response = self.client.post(
+            url,
+            {"day": chosen["day"], "start_time": chosen["start_time"], "room_id": chosen["room_id"]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["class"]["room_name"], "LAB1")
+        self.assertEqual(response.data["unplaced"], [])
+        self.assertTrue(response.data["feasible"])
+
+        run = ScheduleRun.objects.get(pk=data["run_id"])
+        self.assertEqual(run.status, ScheduleRun.Status.FEASIBLE)
+        self.assertEqual(run.classes.count(), 1)
+        self.assertEqual(run.unplaced, [])
+
+
+class SchedulePublishTests(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.term = AcademicTerm.objects.create(
+            year=2026, semester=1, is_active=True,
+            start_date=date(2026, 8, 1), end_date=date(2026, 12, 15),
+        )
+        self.room = Room.objects.create(name="R101", capacity=40)
+
+    def _publish(self, run_id, **payload):
+        return self.client.patch(
+            f"/api/admin/schedules/runs/{run_id}/publish/",
+            {"published": True, **payload},
+            format="json",
+        )
+
+    def test_publish_rejects_partial_and_allows_allow_partial(self):
+        subject = Subject.objects.create(code="CC101", title="Intro", units=3)
+        section = Section.objects.create(name="BSIT-3A", headcount=30)
+        make_assignment(self.prof, subject, section, [("lab", 3)], term=self.term)
+        AvailabilityWindow.objects.create(
+            prof=self.prof, day=0, start_time=time(8, 0), end_time=time(17, 0)
+        )
+        self.auth(self.reg_token)
+        generated = self.client.post(
+            "/api/schedules/generate", {"algorithm": "greedy", "force": True}
+        )
+        run_id = generated.data["run_id"]
+        self.assertTrue(ScheduleRun.objects.get(pk=run_id).unplaced)
+
+        rejected = self._publish(run_id)
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIn("unplaced", rejected.data["error"])
+
+        accepted = self._publish(run_id, allow_partial=True)
+        self.assertEqual(accepted.status_code, 200)
+        self.assertTrue(accepted.data["published"])
+        self.assertTrue(accepted.data["partial"])
+        self.assertEqual(accepted.data["status"], "infeasible")
+
+        # Hard double-bookings block publishing even with allow_partial.
+        run = ScheduleRun.objects.get(pk=run_id)
+        other_section = Section.objects.create(name="BSIT-3B", headcount=30)
+        first = Assignment.objects.get(
+            prof=self.prof, subject=subject, section=section, term=self.term
+        )
+        second = make_assignment(
+            self.prof, subject, other_section, [("sync", 1)], term=self.term
+        )
+        for assignment in (first, second):
+            ScheduledClass.objects.create(
+                run=run,
+                assignment=assignment,
+                room=self.room,
+                day=0,
+                start_time=time(8, 0),
+                duration_slots=1,
+                mode="sync",
+                term=self.term,
+            )
+        blocked = self._publish(run_id, allow_partial=True)
+        self.assertEqual(blocked.status_code, 400)
+        self.assertGreater(blocked.data["hard_overlaps"], 0)
+
 
 class AssignmentApiTests(ApiTestCase):
     def _payload(self, prof_id, subject_id, section_id, meetings):

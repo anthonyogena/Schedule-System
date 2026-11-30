@@ -8,6 +8,7 @@ import {
   useUpdateProfessorAvailability,
 } from '../../../hooks/Professor.hooks';
 import type { AvailabilityWindow } from '../../../types/Types';
+import { ConfirmDialog } from '../../../components/shared/ConfirmDialog';
 import {
   Alert,
   Button,
@@ -69,6 +70,9 @@ export default function ProfessorAvailabilityGrid({
   const deleteMutation = useDeleteProfessorAvailability();
   const bulkMutation = useBulkReplaceAvailability();
   const [error, setError] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<
+    { type: 'one'; id: number } | { type: 'all' } | null
+  >(null);
 
   const windows = useMemo(
     () => (Array.isArray(availability) ? availability : []),
@@ -285,11 +289,12 @@ export default function ProfessorAvailabilityGrid({
           </p>
         </div>
         {!readOnly && (
-          <div className='flex flex-wrap gap-2'>
+          <div className='grid w-full grid-cols-1 gap-2 sm:grid-cols-2'>
             <Button
               type='button'
               variant='secondary'
               size='sm'
+              className='w-full'
               onClick={() => handlePreset(8, 17)}
               disabled={isSaving}
             >
@@ -299,6 +304,7 @@ export default function ProfessorAvailabilityGrid({
               type='button'
               variant='secondary'
               size='sm'
+              className='w-full'
               onClick={() => handlePreset(8, 12)}
               disabled={isSaving}
             >
@@ -308,6 +314,7 @@ export default function ProfessorAvailabilityGrid({
               type='button'
               variant='secondary'
               size='sm'
+              className='w-full'
               onClick={() => handlePreset(13, 17)}
               disabled={isSaving}
             >
@@ -315,9 +322,10 @@ export default function ProfessorAvailabilityGrid({
             </Button>
             <Button
               type='button'
-              variant='ghost'
+              variant='danger'
               size='sm'
-              onClick={handleClear}
+              className='w-full'
+              onClick={() => setConfirmAction({ type: 'all' })}
               disabled={isSaving}
             >
               Clear All
@@ -384,7 +392,7 @@ export default function ProfessorAvailabilityGrid({
                               start_time: event.target.value,
                             })
                           }
-                          className='h-9 rounded-control border border-border bg-surface px-2 text-body-sm text-text-primary'
+                          className='h-11 rounded-control border border-border bg-surface px-2 text-body-sm text-text-primary sm:h-9'
                         >
                           {HOURS.filter((hour) => hour < END_HOUR).map(
                             (hour) => (
@@ -409,7 +417,7 @@ export default function ProfessorAvailabilityGrid({
                               end_time: event.target.value,
                             })
                           }
-                          className='h-9 rounded-control border border-border bg-surface px-2 text-body-sm text-text-primary'
+                          className='h-11 rounded-control border border-border bg-surface px-2 text-body-sm text-text-primary sm:h-9'
                         >
                           {endOptions.map((hour) => (
                             <option key={hour} value={timeValue(hour)}>
@@ -437,9 +445,11 @@ export default function ProfessorAvailabilityGrid({
                         <button
                           type='button'
                           disabled={isSaving || window.id < 0}
-                          onClick={() => handleDelete(window.id)}
+                          onClick={() =>
+                            setConfirmAction({ type: 'one', id: window.id })
+                          }
                           aria-label={`Remove ${day.name} availability`}
-                          className='ml-auto rounded p-1.5 text-text-tertiary transition-colors hover:bg-danger-soft hover:text-danger'
+                          className='ml-auto flex h-11 w-11 items-center justify-center rounded-control border border-border text-text-tertiary transition-colors hover:bg-danger-soft hover:text-danger sm:h-9 sm:w-9'
                         >
                           <X size={14} aria-hidden='true' />
                         </button>
@@ -458,6 +468,30 @@ export default function ProfessorAvailabilityGrid({
           </div>
         ))}
       </CardBody>
+
+      <ConfirmDialog
+        isOpen={confirmAction !== null}
+        title={
+          confirmAction?.type === 'all'
+            ? 'Clear all availability'
+            : 'Remove availability'
+        }
+        message={
+          confirmAction?.type === 'all'
+            ? 'Remove every availability window for all days? This cannot be undone.'
+            : 'Remove this availability window? This cannot be undone.'
+        }
+        confirmText={confirmAction?.type === 'all' ? 'Clear all' : 'Remove'}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() => {
+          if (confirmAction?.type === 'all') {
+            handleClear();
+          } else if (confirmAction?.type === 'one') {
+            handleDelete(confirmAction.id);
+          }
+          setConfirmAction(null);
+        }}
+      />
     </Card>
   );
 }

@@ -173,6 +173,15 @@
   }
 }
 
+/* Opt-out for horizontal pill strips and other scroll containers. */
+.scrollbar-none {
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 @layer utilities {
   @keyframes rise-in {
     from {

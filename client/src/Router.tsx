@@ -1,6 +1,7 @@
 import { createBrowserRouter, Navigate, useLocation } from 'react-router-dom';
 import Login from './pages/login/Login';
 import ResetPasswordPage from './pages/login/ResetPasswordPage';
+import UserGuidePage from './pages/UserGuidePage';
 import TeacherLayout from './layouts/TeacherLayout';
 import RegistrarLayout from './layouts/RegistrarLayout';
 import StudentLayout from './layouts/StudentLayout';
@@ -46,6 +47,10 @@ const Router = createBrowserRouter([
   {
     path: '/reset-password',
     element: <ResetPasswordPage />,
+  },
+  {
+    path: '/guide',
+    element: <UserGuidePage />,
   },
   {
     path: '/settings',

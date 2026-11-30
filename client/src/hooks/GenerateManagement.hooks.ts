@@ -52,10 +52,9 @@ export function useCreateRegistrarSchedule() {
     mutationFn: (payload: ScheduleCreatePayload) =>
       scheduleService.createSchedule(payload),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['registrar-all-schedules'] });
-      queryClient.invalidateQueries({ queryKey: ['registrar-all-assignments'] });
-      queryClient.invalidateQueries({ queryKey: ['schedules'] });
-      queryClient.invalidateQueries({ queryKey: ['course-assignments'] });
+      invalidateScheduleData(queryClient);
+      queryClient.invalidateQueries({ queryKey: ['run-conflicts'] });
+      queryClient.invalidateQueries({ queryKey: ['schedule-runs'] });
     },
   });
 }
@@ -67,8 +66,16 @@ export function useCreateAssignment() {
     mutationFn: (payload: CreateAssignmentPayload) =>
       scheduleService.createAssignment(payload),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['registrar-all-assignments'] });
-      queryClient.invalidateQueries({ queryKey: ['course-assignments'] });
+      for (const key of [
+        'registrar-all-assignments',
+        'all-assignments',
+        'course-assignments',
+        'registrar-course-assignments',
+        'schedules',
+        'registrar-all-schedules',
+      ]) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
     },
   });
 }
@@ -94,9 +101,70 @@ export function useRunClasses() {
 }
 
 export function usePublishRun() {
+  const queryClient = useQueryClient();
+
   return useMutation({
-    mutationFn: (runId: number) =>
-      generateManagementService.publishRun(runId),
+    mutationFn: ({
+      runId,
+      allowPartial = false,
+    }: {
+      runId: number;
+      allowPartial?: boolean;
+    }) => generateManagementService.publishRun(runId, allowPartial),
+    onSuccess: () => {
+      invalidateScheduleData(queryClient);
+      queryClient.invalidateQueries({ queryKey: ['schedule-runs'] });
+      queryClient.invalidateQueries({ queryKey: ['run-conflicts'] });
+      queryClient.invalidateQueries({ queryKey: ['professor-schedule'] });
+    },
+  });
+}
+
+export function useUnplacedOptions(
+  runId: number | null | undefined,
+  meetingId: number | null,
+  allowGeneral: boolean
+) {
+  return useQuery({
+    queryKey: ['unplaced-options', runId, meetingId, allowGeneral],
+    queryFn: () =>
+      generateManagementService.getUnplacedOptions(
+        runId as number,
+        meetingId as number,
+        allowGeneral
+      ),
+    enabled: Boolean(runId && meetingId),
+  });
+}
+
+export function useResolveUnplaced() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({
+      runId,
+      meetingId,
+      payload,
+    }: {
+      runId: number;
+      meetingId: number;
+      payload: {
+        day: number;
+        start_time: string;
+        room_id: number | null;
+        allow_general: boolean;
+      };
+    }) =>
+      generateManagementService.resolveUnplaced(runId, meetingId, payload),
+    onSuccess: (_data, variables) => {
+      invalidateScheduleData(queryClient);
+      queryClient.invalidateQueries({ queryKey: ['schedule-runs'] });
+      queryClient.invalidateQueries({
+        queryKey: ['run-conflicts', variables.runId],
+      });
+      queryClient.invalidateQueries({ queryKey: ['professor-schedule'] });
+      queryClient.invalidateQueries({ queryKey: ['unplaced-options'] });
+    },
   });
 }
 
@@ -124,9 +192,10 @@ export function useUpdateScheduledClass() {
     }) =>
       scheduleService.updateScheduledClass(runId, classId, data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['registrar-all-schedules'] });
-      queryClient.invalidateQueries({ queryKey: ['schedules'] });
+      invalidateScheduleData(queryClient);
       queryClient.invalidateQueries({ queryKey: ['run-conflicts'] });
+      queryClient.invalidateQueries({ queryKey: ['schedule-runs'] });
+      queryClient.invalidateQueries({ queryKey: ['professor-schedule'] });
     },
   });
 }
@@ -143,9 +212,10 @@ export function useDeleteScheduledClass() {
       classId: number;
     }) => scheduleService.deleteScheduledClass(runId, classId),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['registrar-all-schedules'] });
-      queryClient.invalidateQueries({ queryKey: ['schedules'] });
+      invalidateScheduleData(queryClient);
       queryClient.invalidateQueries({ queryKey: ['run-conflicts'] });
+      queryClient.invalidateQueries({ queryKey: ['schedule-runs'] });
+      queryClient.invalidateQueries({ queryKey: ['professor-schedule'] });
     },
   });
 }
@@ -157,9 +227,10 @@ export function useClearScheduledClasses() {
     mutationFn: (runId: number) =>
       scheduleService.clearScheduledClasses(runId),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['registrar-all-schedules'] });
-      queryClient.invalidateQueries({ queryKey: ['schedules'] });
+      invalidateScheduleData(queryClient);
       queryClient.invalidateQueries({ queryKey: ['run-conflicts'] });
+      queryClient.invalidateQueries({ queryKey: ['schedule-runs'] });
+      queryClient.invalidateQueries({ queryKey: ['professor-schedule'] });
     },
   });
 }

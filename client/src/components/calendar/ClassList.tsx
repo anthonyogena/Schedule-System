@@ -16,8 +16,8 @@ export function ClassList({ classes }: ClassListProps) {
   const DAY_LABELS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
   return (
-    <div className='rounded-card border border-border bg-surface overflow-hidden'>
-      <table className='w-full text-xs'>
+    <div className='rounded-card border border-border bg-surface overflow-x-auto'>
+      <table className='w-full min-w-[640px] text-xs'>
         <thead className='sticky top-0 z-10 bg-surface border-b border-border'>
           <tr className='text-left text-[10px] text-text-secondary uppercase'>
             <th className='px-3 py-2'>Day</th>
