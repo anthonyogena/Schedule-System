@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
+  BookOpen,
   LogOut,
   Menu,
   PanelLeftClose,
@@ -28,6 +29,12 @@ type AppShellProps = {
   userName: string;
   headerAction?: ReactNode;
   children: ReactNode;
+};
+
+const guideItem: AppNavItem = {
+  to: '/guide',
+  label: 'User Guide',
+  icon: BookOpen,
 };
 
 function normalizePath(path: string) {
@@ -147,7 +154,8 @@ export function AppShell({
   const signOut = useSignOut();
   const { data: me } = useMe();
 
-  const pageTitle = getPageTitle(pathname, navItems);
+  const shellNavItems = [...navItems, guideItem];
+  const pageTitle = getPageTitle(pathname, shellNavItems);
 
   useEffect(() => {
     window.localStorage.setItem('app-shell-collapsed', String(collapsed));
@@ -227,7 +235,7 @@ export function AppShell({
             )}
           </div>
 
-          <NavItems navItems={navItems} collapsed={collapsed} />
+          <NavItems navItems={shellNavItems} collapsed={collapsed} />
 
           <div className='border-t border-border p-3'>
             <LogoutButton collapsed={collapsed} onClick={handleLogout} />
@@ -338,7 +346,7 @@ export function AppShell({
           </div>
 
           <NavItems
-            navItems={navItems}
+            navItems={shellNavItems}
             onNavigate={() => setMobileOpen(false)}
           />
 

@@ -1,4 +1,5 @@
 // components/calendar/FilterBar.tsx
+import { useState } from 'react';
 import { Search, List, Calendar } from 'lucide-react';
 
 interface FilterBarProps {
@@ -32,6 +33,7 @@ export function FilterBar({
   onTermChange, onSectionChange, onProfessorChange, onRoomChange, onDepartmentChange,
   onSearchChange, onReset, onToggleView,
 }: FilterBarProps) {
+  const [showMore, setShowMore] = useState(false);
   const hasFilters =
     selectedSection !== 'all' ||
     selectedProfessor !== 'all' ||
@@ -39,8 +41,8 @@ export function FilterBar({
     searchQuery.trim() !== '';
 
   return (
-    <div className='rounded-card border border-border bg-surface p-6 mb-6'>
-      {/* Row 1: five filter dropdowns in CSS Grid */}
+    <div className='rounded-card border border-border bg-surface p-4 sm:p-6 mb-6'>
+      {/* Row 1: filters in CSS Grid; advanced filters collapse on mobile */}
       <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5'>
         <div className='flex flex-col gap-2 z-50'>
           <label className='text-xs font-medium text-text-tertiary uppercase tracking-wide'>
@@ -71,7 +73,19 @@ export function FilterBar({
             ))}
           </select>
         </div>
-        <div className='flex flex-col gap-2 z-50'>
+        <button
+          type='button'
+          onClick={() => setShowMore((value) => !value)}
+          aria-expanded={showMore}
+          className='flex h-10 w-full items-center justify-center whitespace-nowrap rounded-lg border border-border bg-surface px-3 text-xs text-text-secondary transition hover:bg-surface-secondary sm:hidden'
+        >
+          {showMore ? 'Hide filters' : 'More filters'}
+        </button>
+        <div
+          className={`flex flex-col gap-2 z-50 ${
+            showMore ? '' : 'hidden sm:flex'
+          }`}
+        >
           <label className='text-xs font-medium text-text-tertiary uppercase tracking-wide'>
             Professor
           </label>
@@ -86,7 +100,11 @@ export function FilterBar({
             ))}
           </select>
         </div>
-        <div className='flex flex-col gap-2 z-50'>
+        <div
+          className={`flex flex-col gap-2 z-50 ${
+            showMore ? '' : 'hidden sm:flex'
+          }`}
+        >
           <label className='text-xs font-medium text-text-tertiary uppercase tracking-wide'>
             Room
           </label>
@@ -101,7 +119,11 @@ export function FilterBar({
             ))}
           </select>
         </div>
-        <div className='flex flex-col gap-2 z-50'>
+        <div
+          className={`flex flex-col gap-2 z-50 ${
+            showMore ? '' : 'hidden sm:flex'
+          }`}
+        >
           <label className='text-xs font-medium text-text-tertiary uppercase tracking-wide'>
             Department
           </label>
@@ -132,13 +154,13 @@ export function FilterBar({
         </div>
       </div>
 
-      {/* Row 2: action buttons side-by-side */}
-      <div className='mt-4 flex flex-wrap items-end gap-3'>
+      {/* Row 2: action buttons */}
+      <div className='mt-4 grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-end sm:gap-3'>
         <button
           type='button'
           onClick={onReset}
           disabled={!hasFilters}
-          className='h-10 shrink-0 whitespace-nowrap rounded-lg border border-border bg-surface px-3 py-2 text-xs text-text-secondary transition hover:bg-surface-secondary disabled:opacity-40 disabled:cursor-not-allowed sm:text-sm'
+          className='h-10 w-full shrink-0 whitespace-nowrap rounded-lg border border-border bg-surface px-3 py-2 text-xs text-text-secondary transition hover:bg-surface-secondary disabled:opacity-40 disabled:cursor-not-allowed sm:w-auto sm:text-sm'
         >
           Reset Filters
         </button>
@@ -146,7 +168,7 @@ export function FilterBar({
           <button
             type='button'
             onClick={onToggleView}
-            className='h-10 shrink-0 whitespace-nowrap rounded-lg border border-border bg-surface px-3 py-2 text-xs text-text-secondary transition hover:bg-surface-secondary sm:text-sm flex items-center gap-2'
+            className='flex h-10 w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-border bg-surface px-3 py-2 text-xs text-text-secondary transition hover:bg-surface-secondary sm:w-auto sm:text-sm'
           >
             {viewMode === 'grid' ? <List size={14} className='mr-1' /> : <Calendar size={14} className='mr-1' />}
             {viewMode === 'grid' ? 'List View' : 'Grid View'}

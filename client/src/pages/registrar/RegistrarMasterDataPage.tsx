@@ -33,6 +33,7 @@ import {
 } from '../../hooks/Schedule.hooks';
 import { SlideOverDrawer } from '../../components/shared/SlideOverDrawer';
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog';
+import { Button } from '../../components/ui';
 import { useToast } from '../../hooks/useToast';
 import { scheduleService } from '../../services/Schedule.service';
 import type {
@@ -208,6 +209,80 @@ export default function RegistrarMasterDataPage() {
                   (t.name || '').toLowerCase().includes(search.toLowerCase())
                 )
   ) as unknown as Record<string, unknown>[];
+
+  const deleteTargetFor = (row: Record<string, unknown>) => ({
+    tab,
+    id: Number(String(row.id ?? '')),
+    label:
+      tab === 'Departments'
+        ? String(row.name ?? '')
+        : tab === 'Professors'
+          ? String(row.full_name ?? '')
+          : tab === 'Rooms'
+            ? String(row.name ?? '')
+            : tab === 'Subjects'
+              ? String(row.code ?? '')
+              : String(row.name ?? ''),
+  });
+
+  const cardFields = (row: Record<string, unknown>): [string, string][] => {
+    switch (tab) {
+      case 'Departments':
+        return [['Head', String(row.head_name || '—')]];
+      case 'Professors':
+        return [
+          ['Email', String(row.email ?? '—')],
+          [
+            'Role',
+            row.is_staff
+              ? 'Registrar'
+              : row.is_department_head
+                ? 'Dept Head'
+                : 'Professor',
+          ],
+          ['Department', String(row.department_name ?? '—')],
+          ['Max daily', String(row.max_daily_hours ?? '—')],
+          ['Max consecutive', String(row.max_consecutive ?? '—')],
+          ['Status', row.is_active === false ? 'Inactive' : 'Active'],
+        ];
+      case 'Rooms':
+        return [
+          ['Capacity', String(row.capacity ?? '—')],
+          ['Type', String(row.room_type_display ?? row.room_type ?? '—')],
+          ['Department', String(row.department_name ?? '—')],
+          ['Building', String(row.building ?? '—')],
+        ];
+      case 'Subjects':
+        return [
+          ['Title', String(row.title ?? '—')],
+          ['Units', String(row.units ?? '—')],
+          ['Semester', String(row.semester_display ?? row.semester ?? 'Any')],
+          ['Lec hours', String(row.lec_hours ?? '—')],
+          ['Lab hours', String(row.lab_hours ?? '—')],
+          ['Status', row.is_active === false ? 'Inactive' : 'Active'],
+        ];
+      case 'Sections':
+        return [
+          ['Headcount', String(row.headcount ?? '—')],
+          ['Program', String(row.program ?? '—')],
+          ['Year level', String(row.year_level ?? '—')],
+          [
+            'Term',
+            termList.find((term) => term.id === Number(row.term))?.name ??
+              String(row.term ?? '—'),
+          ],
+          ['Status', row.is_active === false ? 'Inactive' : 'Active'],
+        ];
+      default:
+        return [
+          ['Year', String(row.year ?? '—')],
+          ['Semester', String(row.term_type ?? row.semester ?? '—')],
+          ['Start', String(row.start_date ?? '—')],
+          ['End', String(row.end_date ?? '—')],
+          ['Status', row.is_active ? 'Active' : 'Archived'],
+        ];
+    }
+  };
 
   // ---------- handlers ----------
   const openAdd = () => {
@@ -536,10 +611,10 @@ export default function RegistrarMasterDataPage() {
               key={t}
               type='button'
               onClick={() => selectTab(t as Tab)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition border ${
+              className={`shrink-0 whitespace-nowrap rounded-control border px-3 py-1.5 text-sm font-medium transition ${
                 isActive(t as Tab)
-                  ? 'bg-apple-green-100 text-apple-green-700 border-apple-green-200'
-                  : 'border-transparent text-text-tertiary hover:bg-surface-secondary hover:text-text-primary'
+                  ? 'border-apple-green-300 bg-apple-green-100 text-apple-green-700'
+                  : 'border-border bg-surface text-text-secondary hover:bg-surface-secondary hover:text-text-primary'
               }`}
             >
               {t}
@@ -605,8 +680,8 @@ export default function RegistrarMasterDataPage() {
             </button>
           </form>
         )}
-        <div className='flex items-center justify-between mb-4'>
-          <div className='relative'>
+        <div className='mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
+          <div className='relative w-full sm:max-w-xs'>
             <Search size={14} className='absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary' />
             <input
               type='text'
@@ -620,7 +695,7 @@ export default function RegistrarMasterDataPage() {
             <button
               type='button'
               onClick={openAdd}
-              className='flex h-9 items-center justify-center gap-2 rounded-lg bg-apple-green-600 px-3 text-xs font-medium text-white transition hover:bg-apple-green-700'
+              className='flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-apple-green-600 px-3 text-xs font-medium text-white transition hover:bg-apple-green-700 sm:w-auto'
             >
               <Plus size={13} />
               Add {tab.slice(0, -1)}
@@ -628,7 +703,7 @@ export default function RegistrarMasterDataPage() {
           )}
         </div>
 
-        <div className='max-h-[calc(100vh-14rem)] overflow-auto visible-scrollbar border border-border rounded-lg'>
+        <div className='hidden max-h-[calc(100vh-14rem)] overflow-auto visible-scrollbar border border-border rounded-lg md:block'>
           <table className='w-full min-w-[820px] text-xs border-collapse'>
             <thead className='sticky top-0 z-10 bg-surface'>
               <tr className='border-b border-border text-left text-[10px] text-text-secondary uppercase'>
@@ -961,20 +1036,7 @@ export default function RegistrarMasterDataPage() {
                           type='button'
                           onClick={(e) => {
                             e.stopPropagation();
-                            setDeleteTarget({
-                              tab,
-                              id: Number(String(row.id ?? '')),
-                              label:
-                                tab === 'Departments'
-                                  ? String(row.name ?? '')
-                                  : tab === 'Professors'
-                                    ? String(row.full_name ?? '')
-                                    : tab === 'Rooms'
-                                      ? String(row.name ?? '')
-                                      : tab === 'Subjects'
-                                        ? String(row.code ?? '')
-                                        : String(row.name ?? ''),
-                            });
+                            setDeleteTarget(deleteTargetFor(row));
                           }}
                           className='w-7 h-7 rounded border border-border bg-surface-secondary text-text-secondary flex items-center justify-center text-[9px] transition hover:bg-red-50 hover:text-red-700'
                           title='Delete'
@@ -990,6 +1052,140 @@ export default function RegistrarMasterDataPage() {
               )}
             </tbody>
           </table>
+        </div>
+
+        <div className='space-y-3 md:hidden'>
+          {rows.length === 0 ? (
+            <p className='py-8 text-center text-text-secondary'>
+              No {tab.toLowerCase()} found.
+            </p>
+          ) : (
+            rows.map((row, idx) => (
+              <div
+                key={String(row.id ?? idx)}
+                className='rounded-lg border border-border bg-surface p-3'
+              >
+                <p className='break-words text-sm font-medium text-text-primary'>
+                  {String(row.name ?? row.full_name ?? row.code ?? '')}
+                </p>
+                {tab === 'Subjects' && (
+                  <p className='break-words text-caption text-text-tertiary'>
+                    {String(row.title ?? '')}
+                  </p>
+                )}
+
+                <dl className='mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-caption'>
+                  {cardFields(row).map(([label, value]) => (
+                    <div key={label} className='min-w-0'>
+                      <dt className='text-text-tertiary'>{label}</dt>
+                      <dd className='break-words text-text-secondary'>{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+
+                {tab === 'Departments' && (
+                  <div className='mt-3'>
+                    <DepartmentHeadSelect
+                      departmentId={Number(row.id)}
+                      value={(row.head as number | null) ?? null}
+                      onChange={(headId) =>
+                        handleAssignHead(row as unknown as Department, headId)
+                      }
+                      label={`Assign head for ${String(
+                        row.name ?? 'department'
+                      )}`}
+                      disabled={
+                        updateDepartment.isPending &&
+                        updateDepartment.variables?.id === Number(row.id)
+                      }
+                    />
+                  </div>
+                )}
+
+                <div className='mt-2.5 space-y-2 border-t border-border pt-2.5'>
+                  {tab === 'Academic Terms' ? (
+                    <Button
+                      type='button'
+                      variant='secondary'
+                      size='sm'
+                      className='w-full'
+                      disabled={Boolean(row.is_active) || activateTerm.isPending}
+                      onClick={() =>
+                        handleSetActiveTerm(
+                          Number(row.id),
+                          String(row.name ?? 'term')
+                        )
+                      }
+                    >
+                      {row.is_active ? 'Active' : 'Set Active'}
+                    </Button>
+                  ) : (
+                    <>
+                      {tab === 'Professors' && (
+                        <Button
+                          type='button'
+                          variant='secondary'
+                          size='sm'
+                          className='w-full'
+                          icon={<Link2 size={14} aria-hidden='true' />}
+                          disabled={setupLinkPendingId === Number(row.id)}
+                          onClick={() =>
+                            handleCopySetupLink(
+                              Number(row.id),
+                              String(row.full_name ?? row.username ?? '')
+                            )
+                          }
+                        >
+                          Setup link
+                        </Button>
+                      )}
+                      {['Professors', 'Subjects', 'Sections'].includes(tab) && (
+                        <Button
+                          type='button'
+                          variant='secondary'
+                          size='sm'
+                          className='w-full'
+                          disabled={updateProfessor.isPending ||
+                            updateSubject.isPending ||
+                            updateSection.isPending}
+                          onClick={() =>
+                            handleToggleActive(
+                              tab as 'Professors' | 'Subjects' | 'Sections',
+                              row
+                            )
+                          }
+                        >
+                          {row.is_active === false ? 'Activate' : 'Deactivate'}
+                        </Button>
+                      )}
+                      <div className='grid grid-cols-2 gap-2'>
+                        <Button
+                          type='button'
+                          variant='secondary'
+                          size='sm'
+                          className='w-full'
+                          icon={<Edit2 size={14} aria-hidden='true' />}
+                          onClick={() => openEdit(row)}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          type='button'
+                          variant='danger'
+                          size='sm'
+                          className='w-full'
+                          icon={<Trash2 size={14} aria-hidden='true' />}
+                          onClick={() => setDeleteTarget(deleteTargetFor(row))}
+                        >
+                          Delete
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
         </div>
 
         {setupLinkFallback && (

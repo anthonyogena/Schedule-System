@@ -234,6 +234,7 @@ class ScheduleRun(models.Model):
         blank=True,
     )
     published = models.BooleanField(default=False)
+    unplaced = models.JSONField(default=list, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

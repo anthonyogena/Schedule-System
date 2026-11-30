@@ -906,6 +906,8 @@ export default function DepartmentHeadDashboard() {
                 }
               />
             ) : (
+              <>
+              <div className='hidden md:block'>
               <TableContainer className='rounded-none border-0'>
                 <Table aria-label='Professor preference submissions'>
                   <THead>
@@ -1033,6 +1035,107 @@ export default function DepartmentHeadDashboard() {
                   </TBody>
                 </Table>
               </TableContainer>
+              </div>
+
+              <div className='space-y-3 p-3 md:hidden'>
+                {items.map((item) => {
+                  const pref = item.preference;
+                  const selectable = pref.status === 'submitted';
+                  return (
+                    <div
+                      key={pref.id}
+                      className='rounded-control border border-border bg-surface p-3'
+                    >
+                      <div className='flex items-start justify-between gap-2'>
+                        <label className='flex min-w-0 items-start gap-2'>
+                          <input
+                            type='checkbox'
+                            aria-label={`Select ${pref.professor_name}'s ${pref.subject_code} preference`}
+                            checked={
+                              selectable && selectedIds.includes(pref.id)
+                            }
+                            onChange={(e) =>
+                              handleSelect(pref.id, e.target.checked)
+                            }
+                            disabled={!selectable}
+                            className='mt-1 h-4 w-4 shrink-0 rounded border-border-control accent-apple-green-600'
+                          />
+                          <span className='min-w-0'>
+                            <span className='flex items-center gap-1.5 truncate text-body-sm font-medium text-text-primary'>
+                              {pref.professor_name}
+                              {isOwnPreference(pref) && (
+                                <Badge tone='warning' size='sm'>
+                                  Your preference
+                                </Badge>
+                              )}
+                            </span>
+                            <span className='mt-0.5 block truncate text-caption text-text-secondary'>
+                              {pref.subject_code} · {pref.subject_title}
+                            </span>
+                            <span className='block truncate text-caption text-text-tertiary'>
+                              {pref.section_name ||
+                                'Subject preference (no section)'}
+                            </span>
+                          </span>
+                        </label>
+                        <StatusBadge status={pref.status} />
+                      </div>
+
+                      <p className='mt-2 text-caption text-text-tertiary'>
+                        {pref.total_duration}h total
+                        {pref.meetings.length > 0
+                          ? ` · ${pref.meetings
+                              .map(
+                                (meeting) =>
+                                  `${MODE_LABEL[meeting.mode] ?? meeting.mode} ${meeting.duration_slots}h`
+                              )
+                              .join(', ')}`
+                          : ' · Subject preference only'}
+                      </p>
+
+                      <div className='mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3'>
+                        <Button
+                          size='sm'
+                          variant='secondary'
+                          onClick={() => handleOpenReview(pref)}
+                          disabled={pref.status === 'draft'}
+                          className='w-full'
+                        >
+                          View details
+                        </Button>
+                        {pref.status === 'submitted' && (
+                          <>
+                            <Button
+                              size='sm'
+                              onClick={() => handleQuickPublish(pref)}
+                              disabled={publishMutation.isPending}
+                              className='w-full'
+                            >
+                              Publish
+                            </Button>
+                            <Button
+                              size='sm'
+                              variant='danger'
+                              onClick={() =>
+                                setRejectConfirm({
+                                  ids: [pref.id],
+                                  label: `${pref.professor_name}'s ${pref.subject_code} preference`,
+                                  selfReview: isOwnPreference(pref),
+                                })
+                              }
+                              disabled={batchMutation.isPending}
+                              className='w-full'
+                            >
+                              Reject
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              </>
             )}
           </Card>
         </>

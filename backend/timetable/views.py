@@ -32,6 +32,13 @@ from .models import (
 from .scenario_builder import build_scenario, build_scenario_from_published_preferences
 from .services.auto_assign import auto_assign_professors, programs_for_department
 from .services.feasibility import check_feasibility
+from .services.unplaced import (
+    describe_unplaced,
+    general_room_available,
+    refresh_run_state,
+    suggest_slots,
+    validate_slot,
+)
 from .analytics.conflicts import audit_conflicts
 from .serializers import (
     AssignmentSerializer,
@@ -515,6 +522,7 @@ class ScheduleGenerateView(APIView):
 
         scenario = build_scenario(term=term)
         result = run(algorithm, scenario, time_limit_s=time_limit)
+        unplaced_details = describe_unplaced(scenario, result.unplaced)
 
         with transaction.atomic():
             run_obj = ScheduleRun.objects.create(
@@ -529,6 +537,7 @@ class ScheduleGenerateView(APIView):
                 breakdown=result.breakdown,
                 created_by=request.user,
                 term=term,
+                unplaced=unplaced_details,
             )
 
             ScheduledClass.objects.bulk_create(
@@ -557,7 +566,7 @@ class ScheduleGenerateView(APIView):
             "class_count": len(result.classes),
             "violations": result.violations,
             "warnings": result.warnings,
-            "unplaced": result.unplaced,
+            "unplaced": unplaced_details,
         }
         if auto_stats is not None:
             payload["auto_assign"] = auto_stats
@@ -637,6 +646,7 @@ class ScheduleGenerateFromPublishedView(APIView):
 
         scenario = build_scenario_from_published_preferences(term=term)
         result = run(algorithm, scenario, time_limit_s=time_limit)
+        unplaced_details = describe_unplaced(scenario, result.unplaced)
 
         with transaction.atomic():
             run_obj = ScheduleRun.objects.create(
@@ -651,6 +661,7 @@ class ScheduleGenerateFromPublishedView(APIView):
                 breakdown=result.breakdown,
                 created_by=request.user,
                 term=term,
+                unplaced=unplaced_details,
             )
 
             ScheduledClass.objects.bulk_create(
@@ -679,7 +690,7 @@ class ScheduleGenerateFromPublishedView(APIView):
             "class_count": len(result.classes),
             "violations": result.violations,
             "warnings": result.warnings,
-            "unplaced": result.unplaced,
+            "unplaced": unplaced_details,
             "source": "published_preferences",
             "published_preferences_count": published_count,
         }
@@ -1137,16 +1148,183 @@ class ScheduleRunConflictsView(APIView):
         return Response(audit_conflicts(classes)["details"])
 
 
+@extend_schema(tags=["admin"])
+class ScheduleRunUnplacedOptionsView(APIView):
+    """Conflict-free slot suggestions for an unplaced meeting."""
+    permission_classes = [IsRegistrar]
+
+    def get(self, request, pk, meeting_id):
+        run_obj = get_object_or_404(ScheduleRun, pk=pk)
+        entry = next(
+            (
+                item
+                for item in (run_obj.unplaced or [])
+                if int(item.get("meeting_id", -1)) == meeting_id
+            ),
+            None,
+        )
+        if entry is None:
+            return Response(
+                {"error": "That meeting is not unplaced in this run."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        if run_obj.term_id is None:
+            return Response(
+                {"error": "This run has no academic term."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        allow_general = str(request.query_params.get("allow_general", "")).lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        try:
+            options = suggest_slots(
+                run_obj, entry, allow_general=allow_general
+            )
+            general_available = general_room_available(run_obj, entry)
+        except Assignment.DoesNotExist:
+            return Response(
+                {"error": "The assignment for this meeting no longer exists."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(
+            {
+                "meeting": entry,
+                "options": options,
+                "general_available": general_available,
+            }
+        )
+
+
+@extend_schema(tags=["admin"])
+class ScheduleRunUnplacedResolveView(APIView):
+    """Place an unplaced meeting into a chosen conflict-free slot."""
+    permission_classes = [IsRegistrar]
+
+    def post(self, request, pk, meeting_id):
+        day = request.data.get("day")
+        start_time = request.data.get("start_time")
+        room_id = request.data.get("room_id")
+        allow_general = request.data.get("allow_general", False)
+        if isinstance(allow_general, str):
+            allow_general = allow_general.strip().lower() in {
+                "1",
+                "true",
+                "yes",
+                "on",
+            }
+
+        try:
+            day = int(day)
+            start_time = dtime.fromisoformat(str(start_time))
+            room_id = int(room_id) if room_id not in (None, "") else None
+        except (TypeError, ValueError):
+            return Response(
+                {
+                    "error": (
+                        "day must be an integer, start_time must be HH:MM, "
+                        "and room_id must be an integer or null."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            run_obj = get_object_or_404(
+                ScheduleRun.objects.select_for_update(), pk=pk
+            )
+            entries = list(run_obj.unplaced or [])
+            entry = next(
+                (
+                    item
+                    for item in entries
+                    if int(item.get("meeting_id", -1)) == meeting_id
+                ),
+                None,
+            )
+            if entry is None:
+                return Response(
+                    {"error": "That meeting is not unplaced in this run."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            if int(entry.get("assignment_id") or 0) <= 0:
+                return Response(
+                    {
+                        "error": (
+                            "This meeting has no saved assignment and cannot "
+                            "be resolved."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if run_obj.term_id is None:
+                return Response(
+                    {"error": "This run has no academic term."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            try:
+                room = validate_slot(
+                    run_obj,
+                    entry,
+                    day,
+                    start_time,
+                    room_id,
+                    allow_general=allow_general,
+                )
+            except Assignment.DoesNotExist:
+                return Response(
+                    {"error": "The assignment for this meeting no longer exists."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            except ValueError as error:
+                return Response(
+                    {"error": str(error)}, status=status.HTTP_400_BAD_REQUEST
+                )
+
+            scheduled_class = ScheduledClass.objects.create(
+                run=run_obj,
+                assignment_id=entry["assignment_id"],
+                room_id=room.id if room else None,
+                day=day,
+                start_time=start_time,
+                duration_slots=int(entry.get("duration_slots") or 1),
+                mode=entry.get("mode") or None,
+                term=run_obj.term,
+            )
+            run_obj.unplaced = [
+                item
+                for item in entries
+                if int(item.get("meeting_id", -1)) != meeting_id
+            ]
+            run_obj.save(update_fields=["unplaced"])
+            _, hard_overlaps = refresh_run_state(run_obj)
+
+        return Response(
+            {
+                "class": ScheduledClassSerializer(scheduled_class).data,
+                "unplaced": run_obj.unplaced,
+                "status": run_obj.status,
+                "feasible": run_obj.status == ScheduleRun.Status.FEASIBLE,
+                "hard_overlaps": hard_overlaps,
+            }
+        )
+
+
 @extend_schema(
     tags=["admin"],
     request=inline_serializer(
         name="PublishScheduleRequest",
         fields={
             "published": serializers.BooleanField(),
+            "allow_partial": serializers.BooleanField(required=False),
         },
     ),
     responses={
         200: OpenApiResponse(description="Schedule publish status updated"),
+        400: OpenApiResponse(description="Hard overlaps or partial publish not allowed"),
         404: OpenApiResponse(description="Schedule run not found"),
     },
 )
@@ -1155,18 +1333,58 @@ class ScheduleRunPublishView(APIView):
     permission_classes = [IsRegistrar]
 
     def patch(self, request, pk):
-        run_obj = get_object_or_404(ScheduleRun, pk=pk)
         published = request.data.get("published")
         if published is None:
             return Response(
                 {"error": "published field is required (true/false)"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        run_obj.published = bool(published)
-        run_obj.save(update_fields=["published"])
+        allow_partial = request.data.get("allow_partial", False)
+        if isinstance(allow_partial, str):
+            allow_partial = allow_partial.strip().lower() in {
+                "1",
+                "true",
+                "yes",
+                "on",
+            }
+
+        with transaction.atomic():
+            run_obj = get_object_or_404(
+                ScheduleRun.objects.select_for_update(), pk=pk
+            )
+
+            if published:
+                unplaced_count, hard_overlaps = refresh_run_state(
+                    run_obj, update_status=False
+                )
+                if hard_overlaps > 0:
+                    return Response(
+                        {
+                            "error": "Cannot publish a run with double-booked classes.",
+                            "hard_overlaps": hard_overlaps,
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if unplaced_count > 0 and not allow_partial:
+                    return Response(
+                        {
+                            "error": (
+                                f"Schedule has {unplaced_count} unplaced meeting(s). "
+                                "Publish anyway to accept a partial schedule."
+                            ),
+                            "unplaced": unplaced_count,
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+            run_obj.published = bool(published)
+            run_obj.save(update_fields=["published"])
+
         return Response({
             "id": run_obj.id,
             "published": run_obj.published,
+            "status": run_obj.status,
+            "partial": bool(run_obj.unplaced),
             "message": f"Schedule run {'published' if published else 'unpublished'} successfully",
         })
 

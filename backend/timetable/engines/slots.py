@@ -130,16 +130,19 @@ def department_ok(scenario: Scenario, meeting: Meeting, room: RoomRef) -> bool:
     return meeting.department.casefold() == room.department.casefold()
 
 
-def room_type_ok(meeting: Meeting, room: RoomRef) -> bool:
+def room_type_ok(meeting: Meeting, room: RoomRef, allow_general: bool = False) -> bool:
     """True when the room type can host this meeting's mode.
 
     Laboratory meetings need a laboratory room; they never fall back to a
-    general lecture room. Synchronous meetings need a lecture or general room.
+    general lecture room unless the caller explicitly allows the override.
+    Synchronous meetings need a lecture or general room.
     Asynchronous meetings are unrestricted.
     """
     mode = (meeting.mode or "").casefold()
     if mode in ("lab", "laboratory"):
-        return room.room_type == ROOM_TYPE_LABORATORY
+        return room.room_type == ROOM_TYPE_LABORATORY or (
+            allow_general and room.room_type == ROOM_TYPE_GENERAL
+        )
     if mode in ("sync", "synchronous"):
         return room.room_type in (ROOM_TYPE_LECTURE, ROOM_TYPE_GENERAL)
     return True
@@ -153,7 +156,9 @@ def room_type_fallback(meeting: Meeting, room: RoomRef) -> bool:
     return False
 
 
-def legal_rooms(scenario: Scenario, meeting: Meeting) -> List[RoomRef]:
+def legal_rooms(
+    scenario: Scenario, meeting: Meeting, allow_general: bool = False
+) -> List[RoomRef]:
     """Return all rooms that can host this meeting, prioritizing exact type matches.
     
     Async meetings don't need physical rooms.
@@ -169,7 +174,7 @@ def legal_rooms(scenario: Scenario, meeting: Meeting) -> List[RoomRef]:
             continue
         if not department_ok(scenario, meeting, r):
             continue
-        if room_type_ok(meeting, r):
+        if room_type_ok(meeting, r, allow_general):
             if room_type_fallback(meeting, r):
                 fallback.append(r)
             else:
@@ -207,6 +212,7 @@ def free_rooms(
     meeting: Meeting,
     day: int,
     start: int,
+    allow_general: bool = False,
 ) -> List[RoomRef]:
     """Return free rooms for a meeting at a given time, prioritizing exact type matches.
     
@@ -238,7 +244,7 @@ def free_rooms(
             continue
         if not department_ok(scenario, meeting, r):
             continue
-        if room_type_ok(meeting, r):
+        if room_type_ok(meeting, r, allow_general):
             if room_type_fallback(meeting, r):
                 fallback.append(r)
             else:

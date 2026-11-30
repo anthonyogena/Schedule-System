@@ -42,9 +42,11 @@ export default function StudentScheduleLookupPage() {
   const [searchQuery, setSearchQuery] = useState(
     searchParams.get('search') ?? ''
   );
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>(
-    (searchParams.get('view') as 'grid' | 'list') ?? 'grid'
-  );
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
+    const fromUrl = searchParams.get('view');
+    if (fromUrl === 'grid' || fromUrl === 'list') return fromUrl;
+    return window.innerWidth < 768 ? 'list' : 'grid';
+  });
 
   const {
     data: terms,
@@ -233,14 +235,6 @@ export default function StudentScheduleLookupPage() {
 
   const selectedTermObj = terms?.find((t: { code: string }) => t.code === selectedTermCode);
 
-  const allFiltersClear =
-    selectedSectionId === 'all' &&
-    selectedProfessorId === 'all' &&
-    selectedRoomId === 'all' &&
-    searchQuery.trim() === '';
-
-  // Auto-switch to list view when no filters are active (avoids overlapping grid mess)
-  const effectiveViewMode = allFiltersClear ? 'list' : viewMode;
   const showViewToggle = filteredClasses.length > 0;
 
   const isSingleFilter =
@@ -305,7 +299,7 @@ export default function StudentScheduleLookupPage() {
         selectedRoom={selectedRoomId}
         selectedDepartment={selectedDepartmentId}
         searchQuery={searchQuery}
-        viewMode={effectiveViewMode}
+        viewMode={viewMode}
         showViewToggle={showViewToggle}
         onTermChange={setSelectedTermCode}
         onSectionChange={setSelectedSectionId}
