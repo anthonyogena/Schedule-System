@@ -14,6 +14,7 @@ import {
 } from '../../../hooks/Schedule.hooks';
 import {
   Alert,
+  Badge,
   Button,
   Card,
   CardBody,
@@ -284,7 +285,8 @@ export default function DepartmentCreateAssignment() {
               description='Add a professor–subject assignment using the form.'
             />
           ) : (
-            <div className='max-h-[28rem] overflow-y-auto'>
+            <>
+            <div className='hidden max-h-[28rem] overflow-y-auto md:block'>
               <TableContainer className='rounded-none border-0'>
                 <Table aria-label='Current professor assignments'>
                   <THead>
@@ -332,6 +334,37 @@ export default function DepartmentCreateAssignment() {
                 </Table>
               </TableContainer>
             </div>
+
+            <div className='space-y-3 px-4 pb-4 md:hidden'>
+              {assignments.map((assignment) => (
+                <div
+                  key={assignment.id}
+                  className='rounded-control border border-border bg-surface p-3'
+                >
+                  <p className='truncate text-body-sm font-medium text-text-primary'>
+                    {assignment.professor_name}
+                  </p>
+                  <p className='mt-0.5 truncate text-caption text-text-secondary'>
+                    {assignment.subject_code} · {assignment.subject_title}
+                  </p>
+                  <Button
+                    variant='danger'
+                    size='sm'
+                    className='mt-3 w-full'
+                    icon={<Trash2 size={14} aria-hidden='true' />}
+                    onClick={() =>
+                      setDeleteTarget({
+                        id: assignment.id,
+                        label: `${assignment.professor_name} · ${assignment.subject_code}`,
+                      })
+                    }
+                  >
+                    Delete assignment
+                  </Button>
+                </div>
+              ))}
+            </div>
+            </>
           )}
         </Card>
 
@@ -446,6 +479,8 @@ export default function DepartmentCreateAssignment() {
             description='Use Auto-Assign Loads to assign qualified professors, or add qualifications first.'
           />
         ) : (
+          <>
+          <div className='hidden md:block'>
           <TableContainer className='rounded-none border-0'>
             <Table aria-label='Department teaching loads'>
               <THead>
@@ -495,6 +530,50 @@ export default function DepartmentCreateAssignment() {
               </TBody>
             </Table>
           </TableContainer>
+          </div>
+
+          <div className='space-y-2 px-4 pb-4 md:hidden'>
+            {teachingLoads.map((load) => {
+              const isAsync = load.meetings.some(
+                (meeting) => meeting.mode === 'async'
+              );
+              return (
+                <div
+                  key={load.id}
+                  className='rounded-control border border-border bg-surface p-3'
+                >
+                  <p className='break-words text-body-sm font-medium text-text-primary'>
+                    {load.prof_name}
+                  </p>
+                  <p className='mt-0.5 break-words text-caption text-text-secondary'>
+                    {load.subject_label}
+                  </p>
+                  <div className='mt-2 flex items-center gap-2'>
+                    <Badge tone='neutral' size='sm'>
+                      {load.section_name}
+                    </Badge>
+                    <span className='text-caption text-text-tertiary'>
+                      {load.meetings
+                        .map((meeting) => meeting.mode)
+                        .join(' + ') || '—'}
+                    </span>
+                  </div>
+                  <Button
+                    variant='secondary'
+                    size='sm'
+                    className='mt-3 w-full'
+                    disabled={updateModality.isPending}
+                    onClick={() =>
+                      handleToggleModality(load.id, isAsync ? 'sync' : 'async')
+                    }
+                  >
+                    {isAsync ? 'Set Synchronous' : 'Set Asynchronous'}
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+          </>
         )}
       </Card>
 

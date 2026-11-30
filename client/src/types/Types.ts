@@ -304,6 +304,7 @@ export interface ScheduleRun {
   term: number | null;
   published: boolean;
   class_count: number;
+  unplaced?: UnplacedMeeting[];
 }
 
 export interface TeacherListItem {
@@ -410,6 +411,42 @@ export interface GenerateSchedulePayload {
   term_id?: number;
 }
 
+export interface UnplacedMeeting {
+  meeting_id: number;
+  assignment_id: number;
+  prof_label: string;
+  subject_code: string;
+  subject_name: string;
+  section_name: string;
+  mode: string;
+  duration_slots: number;
+  hours: number;
+  reason: string;
+}
+
+export interface UnplacedOption {
+  day: number;
+  day_display: string;
+  start_time: string;
+  end_time: string;
+  room_id: number | null;
+  room_name: string;
+}
+
+export interface UnplacedOptionsResponse {
+  meeting: UnplacedMeeting;
+  options: UnplacedOption[];
+  general_available: boolean;
+}
+
+export interface ResolveUnplacedResponse {
+  class: Schedule;
+  unplaced: UnplacedMeeting[];
+  status: 'feasible' | 'infeasible';
+  feasible: boolean;
+  hard_overlaps: number;
+}
+
 export interface GenerateScheduleResponse {
   run_id: number;
   algorithm: string;
@@ -419,7 +456,8 @@ export interface GenerateScheduleResponse {
   soft_score: number;
   class_count: number;
   violations: string[];
-  unplaced: string[];
+  warnings?: string[];
+  unplaced: UnplacedMeeting[];
 }
 
 export interface ScheduledClass {
@@ -589,7 +627,7 @@ export interface GenerateFromPublishedResponse {
   class_count: number;
   violations: string[];
   warnings: string[];
-  unplaced: string[];
+  unplaced: UnplacedMeeting[];
   source: 'published_preferences';
   published_preferences_count: number;
 }

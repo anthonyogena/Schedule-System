@@ -21,10 +21,10 @@ export default function DashboardCourseCard({
       <div className='flex items-start justify-between gap-3'>
         <div className='min-w-0'>
           <div className='flex flex-wrap items-baseline gap-x-2 gap-y-1'>
-            <h3 className='text-h3 text-text-primary'>
+            <h3 className='min-w-0 truncate text-h3 text-text-primary'>
               {schedule.subject_label}
             </h3>
-            <span className='text-body-sm text-text-tertiary'>
+            <span className='shrink-0 text-body-sm text-text-tertiary'>
               Section {schedule.section_name}
             </span>
           </div>

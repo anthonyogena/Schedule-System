@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { scheduleService } from '../services/Schedule.service';
+import { invalidateScheduleData } from './Schedule.hooks';
 import type {
   AvailabilityWindow,
   MeetingPreference,
@@ -56,6 +57,9 @@ export function useCreateProfessorPreference() {
     }) => scheduleService.createProfessorPreference(payload),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['professor-preferences'] });
+      qc.invalidateQueries({ queryKey: ['department-head-submissions'] });
+      qc.invalidateQueries({ queryKey: ['published-preferences'] });
+      qc.invalidateQueries({ queryKey: ['professor-profile'] });
     },
   });
 }
@@ -76,6 +80,9 @@ export function useUpdateProfessorPreference() {
     }) => scheduleService.updateProfessorPreference(id, payload),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['professor-preferences'] });
+      qc.invalidateQueries({ queryKey: ['department-head-submissions'] });
+      qc.invalidateQueries({ queryKey: ['published-preferences'] });
+      qc.invalidateQueries({ queryKey: ['professor-profile'] });
     },
   });
 }
@@ -86,6 +93,9 @@ export function useDeleteProfessorPreference() {
     mutationFn: (id: number) => scheduleService.deleteProfessorPreference(id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['professor-preferences'] });
+      qc.invalidateQueries({ queryKey: ['department-head-submissions'] });
+      qc.invalidateQueries({ queryKey: ['published-preferences'] });
+      qc.invalidateQueries({ queryKey: ['professor-profile'] });
     },
   });
 }
@@ -96,6 +106,9 @@ export function useSubmitProfessorPreference() {
     mutationFn: (id: number) => scheduleService.submitProfessorPreference(id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['professor-preferences'] });
+      qc.invalidateQueries({ queryKey: ['department-head-submissions'] });
+      qc.invalidateQueries({ queryKey: ['published-preferences'] });
+      qc.invalidateQueries({ queryKey: ['professor-profile'] });
     },
   });
 }
@@ -294,6 +307,9 @@ export function usePublishPreference() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['department-head-submissions'] });
       qc.invalidateQueries({ queryKey: ['professor-preferences'] });
+      qc.invalidateQueries({ queryKey: ['published-preferences'] });
+      qc.invalidateQueries({ queryKey: ['registrar-teachers'] });
+      qc.invalidateQueries({ queryKey: ['professor-profile'] });
     },
   });
 }
@@ -313,6 +329,9 @@ export function useBatchPublishPreferences() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['department-head-submissions'] });
       qc.invalidateQueries({ queryKey: ['professor-preferences'] });
+      qc.invalidateQueries({ queryKey: ['published-preferences'] });
+      qc.invalidateQueries({ queryKey: ['registrar-teachers'] });
+      qc.invalidateQueries({ queryKey: ['professor-profile'] });
     },
   });
 }
@@ -326,11 +345,17 @@ export function usePublishedPreferences(termId?: number, opts?: { enabled?: bool
 }
 
 export function useGenerateFromPublished() {
+  const qc = useQueryClient();
   return useMutation<
     GenerateFromPublishedResponse,
     Error,
     GenerateFromPublishedPayload
   >({
     mutationFn: (payload) => scheduleService.generateFromPublished(payload),
+    onSuccess: () => {
+      invalidateScheduleData(qc);
+      qc.invalidateQueries({ queryKey: ['run-conflicts'] });
+      qc.invalidateQueries({ queryKey: ['professor-schedule'] });
+    },
   });
 }
