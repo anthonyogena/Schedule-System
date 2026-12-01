@@ -30,8 +30,6 @@ import {
 import {
   useGenerateSchedule,
   usePublishRun,
-  useResolveUnplaced,
-  useUnplacedOptions,
 } from '../../hooks/GenerateManagement.hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import { useMe } from '../../hooks/useAuth';
@@ -49,7 +47,6 @@ import {
   EmptyState,
   IconButton,
   LinkButton,
-  Modal,
   PageHeader,
   SegmentedControl,
   SelectField,
@@ -62,20 +59,19 @@ import {
   TR,
 } from '../../components/ui';
 import { cn } from '../../lib/cn';
+import { ResolveUnplacedModal } from '../../components/registrar/ResolveUnplacedModal';
 import {
   rememberImportBatch,
   recentImportBatchId,
 } from '../../services/recentImport';
 import type {
   AutoAssignResult,
-  AlternateProfessorOption,
   GenerateSchedulePayload,
   GenerateScheduleResponse,
   ImportBatch,
   ImportPreviewItem,
   ImportPreviewResponse,
   UnplacedMeeting,
-  UnplacedOption,
 } from '../../types/Types';
 
 const ALLOWED_EXTENSIONS = ['.xlsx', '.xls', '.csv'];
@@ -329,19 +325,8 @@ export default function RegistrarScheduleManagementPage() {
   const [resolvingMeeting, setResolvingMeeting] =
     useState<UnplacedMeeting | null>(null);
   const [showAllUnplaced, setShowAllUnplaced] = useState(false);
-  const [selectedOption, setSelectedOption] =
-    useState<UnplacedOption | null>(null);
-  const [selectedProf, setSelectedProf] =
-    useState<AlternateProfessorOption | null>(null);
-  const [allowGeneral, setAllowGeneral] = useState(false);
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
 
-  const resolveUnplaced = useResolveUnplaced();
-  const unplacedOptions = useUnplacedOptions(
-    generateResult?.run_id,
-    resolvingMeeting?.meeting_id ?? null,
-    allowGeneral
-  );
   const { data: conflictDetails, isPending: conflictsPending } =
     useRunConflicts(generateResult?.run_id);
   const conflictBuckets = (conflictDetails ?? {}) as Record<string, unknown[]>;
@@ -626,52 +611,6 @@ export default function RegistrarScheduleManagementPage() {
         onError: (error: Error) => {
           setPublishConfirmOpen(false);
           setGenerateError(error.message || 'Unable to publish schedule.');
-        },
-      }
-    );
-  };
-
-  const handleResolveUnplaced = () => {
-    if (!generateResult?.run_id || !resolvingMeeting || !selectedOption) return;
-    resolveUnplaced.mutate(
-      {
-        runId: generateResult.run_id,
-        meetingId: resolvingMeeting.meeting_id,
-        payload: {
-          day: selectedOption.day,
-          start_time: selectedOption.start_time,
-          room_id: selectedOption.room_id,
-          allow_general: allowGeneral,
-          prof_id: selectedOption.prof_id ?? null,
-          allow_caps: Boolean(selectedOption.labels?.length),
-        },
-      },
-      {
-        onSuccess: (data) => {
-          setGenerateResult((current) => {
-            if (!current) return current;
-            const remaining = data.unplaced;
-            const otherViolations = current.violations.filter(
-              (violation) => !violation.toLowerCase().includes('not placed')
-            );
-            const violations = remaining.length
-              ? [
-                  ...otherViolations,
-                  `${remaining.length} meeting(s) not placed`,
-                ]
-              : otherViolations;
-            return {
-              ...current,
-              unplaced: remaining,
-              violations,
-              feasible:
-                remaining.length === 0 && otherViolations.length === 0,
-            };
-          });
-          setResolvingMeeting(null);
-          setSelectedOption(null);
-          setSelectedProf(null);
-          setAllowGeneral(false);
         },
       }
     );
@@ -1909,16 +1848,8 @@ export default function RegistrarScheduleManagementPage() {
                             size='sm'
                             variant='secondary'
                             className='h-8 px-2 text-xs'
-                            disabled={
-                              meeting.assignment_id <= 0 ||
-                              resolveUnplaced.isPending
-                            }
-                            onClick={() => {
-                              resolveUnplaced.reset();
-                              setResolvingMeeting(meeting);
-                              setSelectedOption(null);
-                              setAllowGeneral(false);
-                            }}
+                            disabled={meeting.assignment_id <= 0}
+                            onClick={() => setResolvingMeeting(meeting)}
                           >
                             Resolve
                           </Button>
@@ -2000,169 +1931,35 @@ export default function RegistrarScheduleManagementPage() {
         loading={publishRun.isPending}
       />
 
-      <Modal
-        open={Boolean(resolvingMeeting)}
-        onClose={() => {
-          if (!resolveUnplaced.isPending) {
-            resolveUnplaced.reset();
-            setResolvingMeeting(null);
-            setSelectedOption(null);
-            setSelectedProf(null);
-            setAllowGeneral(false);
-          }
-        }}
-        title='Resolve unplaced meeting'
-        description={
-          resolvingMeeting
-            ? `${resolvingMeeting.subject_code} — ${resolvingMeeting.subject_name} · ${resolvingMeeting.section_name}`
-            : ''
-        }
-        size='md'
-        footer={
-          <>
-            <Button
-              variant='secondary'
-              onClick={() => {
-                setResolvingMeeting(null);
-                setSelectedOption(null);
-                setSelectedProf(null);
-                setAllowGeneral(false);
-              }}
-              disabled={resolveUnplaced.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={handleResolveUnplaced}
-              loading={resolveUnplaced.isPending}
-              disabled={!selectedOption}
-            >
-              Place meeting
-            </Button>
-          </>
-        }
-      >
-        <div className='space-y-3'>
-          {resolvingMeeting && (
-            <p className='text-body-sm text-text-secondary'>
-              {resolvingMeeting.reason}
-            </p>
-          )}
-
-          {(unplacedOptions.data?.general_available || allowGeneral) && (
-            <label className='flex items-start gap-2 text-body-sm text-text-secondary'>
-              <input
-                type='checkbox'
-                checked={allowGeneral}
-                onChange={(event) => {
-                  setAllowGeneral(event.target.checked);
-                  setSelectedOption(null);
-                }}
-                className='mt-0.5 h-4 w-4 rounded border-border text-apple-green-600'
-              />
-              Allow a general room when no laboratory room is free
-            </label>
-          )}
-
-          {(unplacedOptions.data?.alternate_professors.length ?? 0) > 0 && (
-            <SelectField
-              id='unplaced-professor'
-              label='Reassign to another professor'
-              value={selectedProf?.prof_id ?? ''}
-              onChange={(event) => {
-                const next = (unplacedOptions.data?.alternate_professors ?? []).find(
-                  (row) => String(row.prof_id) === event.target.value
-                );
-                setSelectedProf(next ?? null);
-                setSelectedOption(null);
-              }}
-            >
-              <option value=''>Keep current professor</option>
-              {(unplacedOptions.data?.alternate_professors ?? []).map((row) => (
-                <option key={row.prof_id} value={row.prof_id}>
-                  {`${row.prof_label} ${
-                    row.is_preferred ? '(Preferred)' : '(Same department)'
-                  }`}
-                </option>
-              ))}
-            </SelectField>
-          )}
-
-          {unplacedOptions.isPending ? (
-            <p className='text-body-sm text-text-secondary' role='status'>
-              Finding conflict-free slots…
-            </p>
-          ) : unplacedOptions.isError ? (
-            <Alert tone='danger'>Unable to load slot suggestions.</Alert>
-          ) : (() => {
-              const relaxed = selectedProf
-                ? []
-                : unplacedOptions.data?.relaxed_options ?? [];
-              const visible =
-                selectedProf?.options ??
-                (unplacedOptions.data?.options.length
-                  ? unplacedOptions.data?.options
-                  : relaxed) ??
-                [];
-              if (visible.length === 0) {
-                return (
-                  <Alert tone='warning'>
-                    No conflict-free slot for this professor. Reassign above, or
-                    accept a slot that exceeds a working-hour limit.
-                  </Alert>
-                );
-              }
-              return (
-                <>
-                  {relaxed.length > 0 && (
-                    <Alert tone='warning'>
-                      These slots have no double-booking, but they exceed the
-                      professor&rsquo;s consecutive or daily hour limit.
-                    </Alert>
-                  )}
-                  <ul className='space-y-2'>
-                    {visible.map((option) => (
-                      <li
-                        key={`${option.prof_id ?? 'current'}-${option.day}-${option.start_time}-${option.room_id}`}
-                      >
-                        <label className='flex cursor-pointer items-center gap-2 rounded-control border border-border bg-surface px-3 py-2 text-body-sm'>
-                          <input
-                            type='radio'
-                            name='unplaced-option'
-                            checked={
-                              selectedOption?.day === option.day &&
-                              selectedOption.start_time === option.start_time &&
-                              selectedOption.room_id === option.room_id &&
-                              (selectedOption.prof_id ?? null) ===
-                                (option.prof_id ?? null)
-                            }
-                            onChange={() => setSelectedOption(option)}
-                            className='text-apple-green-600'
-                          />
-                          <span>
-                            {option.day_display} {option.start_time}–
-                            {option.end_time} · {option.room_name}
-                            {option.labels?.length ? (
-                              <span className='ml-2 text-caption text-danger'>
-                                {option.labels.join(' · ')}
-                              </span>
-                            ) : null}
-                          </span>
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
-                </>
+      {resolvingMeeting && (
+        <ResolveUnplacedModal
+          runId={generateResult?.run_id ?? null}
+          meeting={resolvingMeeting}
+          onClose={() => setResolvingMeeting(null)}
+          onResolved={(data) => {
+            setGenerateResult((current) => {
+              if (!current) return current;
+              const remaining = data.unplaced;
+              const otherViolations = current.violations.filter(
+                (violation) => !violation.toLowerCase().includes('not placed')
               );
-            })()}
-
-          {resolveUnplaced.error && (
-            <Alert tone='danger'>
-              {(resolveUnplaced.error as Error).message}
-            </Alert>
-          )}
-        </div>
-      </Modal>
+              const violations = remaining.length
+                ? [
+                    ...otherViolations,
+                    `${remaining.length} meeting(s) not placed`,
+                  ]
+                : otherViolations;
+              return {
+                ...current,
+                unplaced: remaining,
+                violations,
+                feasible:
+                  remaining.length === 0 && otherViolations.length === 0,
+              };
+            });
+          }}
+        />
+      )}
     </section>
   );
 }

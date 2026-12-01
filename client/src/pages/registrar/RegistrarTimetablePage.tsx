@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   useSchedules,
+  useScheduleRuns,
   useTeachers,
   useCourses,
   useSections,
@@ -55,7 +56,9 @@ import type {
   TeacherListItem,
   Course,
   Section,
+  UnplacedMeeting,
 } from '../../types/Types';
+import { ResolveUnplacedModal } from '../../components/registrar/ResolveUnplacedModal';
 import { DAY_LABELS } from '../../types/Types';
 
 const cleanTeacherName = (name: string) => name.replace(/^demo_/, '');
@@ -165,6 +168,9 @@ export default function RegistrarTimetablePage() {
   const [search, setSearch] = useState('');
   const [dayFilter, setDayFilter] = useState<DayFilter>('all');
   const [departmentFilter, setDepartmentFilter] = useState<number | null>(null);
+  const [sectionFilter, setSectionFilter] = useState<number | null>(null);
+  const [resolvingMeeting, setResolvingMeeting] =
+    useState<UnplacedMeeting | null>(null);
 
   const { data: departmentsData } = useDepartments();
   const departments = departmentsData ?? [];
@@ -177,6 +183,7 @@ export default function RegistrarTimetablePage() {
   const { data: campusSchedules } = useSchedules({
     poll: generationInFlight,
   });
+  const { data: scheduleRuns } = useScheduleRuns({ poll: generationInFlight });
 
   const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -189,6 +196,17 @@ export default function RegistrarTimetablePage() {
   const campusScheduleList = campusSchedules ?? [];
   const totalClasses = campusScheduleList.length;
   const runId = scheduleList[0]?.run ?? null;
+  const activeRun =
+    scheduleRuns?.find((run) => run.id === runId) ?? scheduleRuns?.[0] ?? null;
+  const unplacedMeetings = activeRun?.unplaced ?? [];
+  const sectionOptions = Array.from(
+    new Map(
+      campusScheduleList.map((schedule) => [
+        schedule.section_id,
+        schedule.section_name,
+      ])
+    ).entries()
+  ).sort((a, b) => a[1].localeCompare(b[1]));
 
   const { data: conflictDetails } = useRunConflicts(runId);
   const conflicts = conflictDetails as ConflictDetails | undefined;
@@ -200,6 +218,9 @@ export default function RegistrarTimetablePage() {
 
   const normalizedSearch = search.trim().toLowerCase();
   const searchedSchedules = scheduleList.filter((schedule) => {
+    if (sectionFilter !== null && schedule.section_id !== sectionFilter) {
+      return false;
+    }
     if (!normalizedSearch) return true;
     const cleaned = cleanTeacherName(schedule.prof_name).toLowerCase();
     return (
@@ -382,6 +403,7 @@ export default function RegistrarTimetablePage() {
     setSearch('');
     setDayFilter('all');
     setDepartmentFilter(null);
+    setSectionFilter(null);
   };
 
   if (isLoading) {
@@ -403,7 +425,7 @@ export default function RegistrarTimetablePage() {
         eyebrow='Registrar'
         title='Timetable'
         description={`${totalClasses} scheduled class${
-          totalClasses === 1 ? '' : 's'
+          totalClasses === 1 ? '' : 'es'
         } in the active run.`}
         actions={
           <>
@@ -473,6 +495,53 @@ export default function RegistrarTimetablePage() {
         </Alert>
       )}
 
+      {unplacedMeetings.length > 0 && (
+        <Alert tone='warning' title='Unplaced classes'>
+          <p>
+            {unplacedMeetings.length} meeting
+            {unplacedMeetings.length === 1 ? '' : 's'} could not be placed in the
+            active run. Resolve them one by one, or re-run generation with
+            auto-assign.
+          </p>
+          <ul className='mt-1 max-h-48 space-y-1.5 overflow-y-auto pr-1'>
+            {unplacedMeetings.map((meeting) => (
+              <li
+                key={meeting.meeting_id}
+                className='flex flex-wrap items-start justify-between gap-2'
+              >
+                <span>
+                  <span className='font-medium text-text-primary'>
+                    {meeting.subject_code} — {meeting.subject_name}
+                  </span>
+                  <span className='block text-caption text-text-secondary'>
+                    {meeting.section_name} · {meeting.prof_label} · {meeting.hours}h
+                  </span>
+                  <span className='block text-caption text-text-tertiary'>
+                    {meeting.reason}
+                  </span>
+                </span>
+                <Button
+                  size='sm'
+                  variant='secondary'
+                  className='h-8 px-2 text-xs'
+                  disabled={meeting.assignment_id <= 0}
+                  onClick={() => setResolvingMeeting(meeting)}
+                >
+                  Resolve
+                </Button>
+              </li>
+            ))}
+          </ul>
+          <LinkButton
+            to='/registrar/schedule-management'
+            className='mt-2'
+            icon={<Sparkles size={16} aria-hidden='true' />}
+          >
+            Re-run with auto-assign
+          </LinkButton>
+        </Alert>
+      )}
+
       <div className='space-y-2 rounded-card border border-border bg-surface p-2.5 sm:p-4'>
             <div className='flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between'>
               <div className='flex flex-col gap-2 sm:flex-row sm:items-end'>
@@ -493,6 +562,7 @@ export default function RegistrarTimetablePage() {
                   onChange={(event) => {
                     const value = event.target.value;
                     setDepartmentFilter(value === '' ? null : Number(value));
+                    setSectionFilter(null);
                   }}
                   containerClassName='w-full sm:max-w-xs'
                   className='max-sm:h-9'
@@ -501,6 +571,24 @@ export default function RegistrarTimetablePage() {
                   {departments.map((department) => (
                     <option key={department.id} value={String(department.id)}>
                       {department.name}
+                    </option>
+                  ))}
+                </SelectField>
+                <SelectField
+                  id='timetable-section'
+                  label='Section'
+                  value={sectionFilter === null ? '' : String(sectionFilter)}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setSectionFilter(value === '' ? null : Number(value));
+                  }}
+                  containerClassName='w-full sm:max-w-xs'
+                  className='max-sm:h-9'
+                >
+                  <option value=''>All Sections</option>
+                  {sectionOptions.map(([id, name]) => (
+                    <option key={id} value={String(id)}>
+                      {name}
                     </option>
                   ))}
                 </SelectField>
@@ -535,7 +623,7 @@ export default function RegistrarTimetablePage() {
             <EmptyState
               icon={CalendarDays}
               title='No classes match your filters'
-              description='Try a different professor, department, or day.'
+              description='Try a different professor, department, section, or day.'
               action={
                 <Button variant='secondary' onClick={clearFilters}>
                   Clear filters
@@ -1005,6 +1093,14 @@ export default function RegistrarTimetablePage() {
             />
           </form>
         </Modal>
+      )}
+
+      {resolvingMeeting && (
+        <ResolveUnplacedModal
+          runId={activeRun?.id ?? null}
+          meeting={resolvingMeeting}
+          onClose={() => setResolvingMeeting(null)}
+        />
       )}
     </section>
   );
