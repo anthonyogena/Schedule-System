@@ -57,7 +57,10 @@ def _daily_used(scenario: Scenario, placed: Dict[int, Placement]) -> Dict[Tuple[
 
 
 def legal_time_slots(
-    scenario: Scenario, meeting: Meeting, placed: Dict[int, Placement]
+    scenario: Scenario,
+    meeting: Meeting,
+    placed: Dict[int, Placement],
+    ignore_caps: bool = False,
 ) -> List[Tuple[int, int]]:
     """Return every (day, start_minute) where this meeting fits the time rules.
 
@@ -65,6 +68,9 @@ def legal_time_slots(
     and the prof's consecutive-hours cap. It deliberately ignores
     prof/section/room overlap, which the engines handle separately so each
     algorithm can make its own conflict decisions.
+
+    ``ignore_caps`` skips the daily/consecutive caps so the Resolve flow can
+    offer "near-valid" slots that the registrar may accept explicitly.
     """
     windows = _windows_by_prof_day(scenario)
     busy = _busy_by_prof_day(scenario)
@@ -86,7 +92,7 @@ def legal_time_slots(
 
     results = []
     for day, (day_start, day_end) in scenario.day_ranges.items():
-        if used[(meeting.prof_id, day)] + duration > max_hours * 60:
+        if not ignore_caps and used[(meeting.prof_id, day)] + duration > max_hours * 60:
             continue
 
         start = day_start
@@ -108,7 +114,11 @@ def legal_time_slots(
             right = first + meeting.duration_slots
             while right in occupied[day]:
                 right += 1
-            if (right - left - 1) * scenario.slot_minutes > max_consecutive * 60:
+            if (
+                not ignore_caps
+                and (right - left - 1) * scenario.slot_minutes
+                > max_consecutive * 60
+            ):
                 start += scenario.slot_minutes
                 continue
 
@@ -116,6 +126,55 @@ def legal_time_slots(
             start += scenario.slot_minutes
 
     return results
+
+
+def cap_breaches(
+    scenario: Scenario,
+    placed: Dict[int, Placement],
+    meeting: Meeting,
+    day: int,
+    start: int,
+) -> List[str]:
+    """Labels for the soft caps this placement would exceed, if any.
+
+    Used by the Resolve modal so an intentional override is clearly labelled.
+    """
+    labels: List[str] = []
+    duration = minutes(scenario, meeting.duration_slots)
+    day_start = scenario.day_ranges[day][0]
+    used = _daily_used(scenario, placed)
+
+    if (
+        used[(meeting.prof_id, day)] + duration
+        > scenario.max_daily_hours(meeting.prof_id) * 60
+    ):
+        labels.append("Exceeds daily hour limit")
+
+    meeting_map = scenario.meeting_map()
+    occupied: set[int] = set()
+    for placement in placed.values():
+        if placement.day != day:
+            continue
+        other = meeting_map[placement.meeting_id]
+        if other.prof_id != meeting.prof_id:
+            continue
+        first = (placement.start - day_start) // scenario.slot_minutes
+        occupied.update(range(first, first + other.duration_slots))
+
+    first = (start - day_start) // scenario.slot_minutes
+    occupied.update(range(first, first + meeting.duration_slots))
+    run_start = first
+    while run_start - 1 in occupied:
+        run_start -= 1
+    run_end = first
+    while run_end in occupied:
+        run_end += 1
+    if (run_end - run_start) * scenario.slot_minutes > (
+        scenario.max_consecutive(meeting.prof_id) * 60
+    ):
+        labels.append("Exceeds consecutive limit")
+
+    return labels
 
 
 def department_ok(scenario: Scenario, meeting: Meeting, room: RoomRef) -> bool:

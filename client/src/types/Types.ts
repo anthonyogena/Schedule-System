@@ -410,6 +410,7 @@ export interface GenerateSchedulePayload {
   time_limit_s?: number;
   term_id?: number;
   auto_assign?: boolean;
+  import_batch_id?: number | null;
 }
 
 export interface UnplacedMeeting {
@@ -432,11 +433,24 @@ export interface UnplacedOption {
   end_time: string;
   room_id: number | null;
   room_name: string;
+  prof_id?: number | null;
+  labels?: string[];
+}
+
+export interface AlternateProfessorOption {
+  prof_id: number;
+  prof_label: string;
+  department: string;
+  /** Has a ProfessorSubject preference link for this subject (Tier 1). */
+  is_preferred: boolean;
+  options: UnplacedOption[];
 }
 
 export interface UnplacedOptionsResponse {
   meeting: UnplacedMeeting;
   options: UnplacedOption[];
+  relaxed_options: UnplacedOption[];
+  alternate_professors: AlternateProfessorOption[];
   general_available: boolean;
 }
 
@@ -460,6 +474,8 @@ export interface GenerateScheduleResponse {
   warnings?: string[];
   unplaced: UnplacedMeeting[];
   auto_assign?: AutoAssignResult;
+  import_batch_id?: number | null;
+  import_batch_filename?: string;
 }
 
 export interface ScheduledClass {

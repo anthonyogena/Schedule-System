@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
 
-from catalog.models import Department, Room, Section, Subject
+from catalog.models import Department, ProfessorSubject, Room, Section, Subject
 from timetable.models import (
     AcademicTerm,
     Assignment,
@@ -15,6 +15,7 @@ from timetable.models import (
     ScheduledClass,
     ScheduleRun,
 )
+from data_transfer.models import ImportBatch
 from users.models import Professors
 
 User = get_user_model()
@@ -433,6 +434,273 @@ class ScheduleGenerateTests(ApiTestCase):
         self.assertEqual(run.status, ScheduleRun.Status.FEASIBLE)
         self.assertEqual(run.classes.count(), 1)
         self.assertEqual(run.unplaced, [])
+
+    def _generate_capped_unplaced(self):
+        """Two 3h sync meetings in a 6h window: the second cannot fit at all."""
+        subject = Subject.objects.create(code="CC101", title="Intro", units=3)
+        room = Room.objects.create(name="R101", capacity=40)
+        first = Section.objects.create(name="BSIT-3A", headcount=30)
+        second = Section.objects.create(name="BSIT-3B", headcount=30)
+        make_assignment(self.prof, subject, first, [("sync", 3)], term=self.term)
+        make_assignment(self.prof, subject, second, [("sync", 3)], term=self.term)
+        AvailabilityWindow.objects.create(
+            prof=self.prof, day=0, start_time=time(7, 0), end_time=time(13, 0)
+        )
+        self.auth(self.reg_token)
+        response = self.client.post(
+            "/api/schedules/generate", {"algorithm": "greedy", "force": True}
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(len(response.data["unplaced"]), 1)
+        return response.data, room, subject, second
+
+    def test_unplaced_options_offer_relaxed_slot_with_label(self):
+        data, _room, _subject, _section = self._generate_capped_unplaced()
+        url = (
+            f"/api/admin/schedules/runs/{data['run_id']}"
+            f"/unplaced/{data['unplaced'][0]['meeting_id']}/options/"
+        )
+
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["options"], [])
+        self.assertTrue(response.data["relaxed_options"])
+        self.assertEqual(
+            response.data["relaxed_options"][0]["labels"],
+            ["Exceeds consecutive limit"],
+        )
+
+    def _add_alternate(self, username, qualified=False, subject=None):
+        user = User.objects.create_user(username=username, password="pass12345")
+        alternate = Professors.objects.create(user=user, department=self.dept)
+        AvailabilityWindow.objects.create(
+            prof=alternate, day=0, start_time=time(7, 0), end_time=time(17, 0)
+        )
+        if qualified:
+            ProfessorSubject.objects.create(
+                professor=alternate, subject=subject, is_preferred=True
+            )
+        return alternate
+
+    def test_unplaced_options_offer_same_department_professor(self):
+        data, _room, subject, _section = self._generate_capped_unplaced()
+        alternate = self._add_alternate("alt1", qualified=False)
+        url = (
+            f"/api/admin/schedules/runs/{data['run_id']}"
+            f"/unplaced/{data['unplaced'][0]['meeting_id']}/options/"
+        )
+
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        rows = response.data["alternate_professors"]
+        self.assertEqual([row["prof_id"] for row in rows], [alternate.id])
+        self.assertFalse(rows[0]["is_preferred"])
+        self.assertTrue(rows[0]["options"])
+        self.assertTrue(subject.pk)
+
+    def test_unplaced_options_sort_preferred_professor_first(self):
+        data, _room, subject, _section = self._generate_capped_unplaced()
+        preferred = self._add_alternate("alt_pref", qualified=True, subject=subject)
+        self._add_alternate("alt_plain", qualified=False)
+        url = (
+            f"/api/admin/schedules/runs/{data['run_id']}"
+            f"/unplaced/{data['unplaced'][0]['meeting_id']}/options/"
+        )
+
+        rows = self.client.get(url).data["alternate_professors"]
+
+        self.assertEqual(rows[0]["prof_id"], preferred.id)
+        self.assertTrue(rows[0]["is_preferred"])
+        self.assertFalse(rows[1]["is_preferred"])
+
+    def test_resolve_reassigns_to_same_department_professor(self):
+        data, _room, _subject, _section = self._generate_capped_unplaced()
+        alternate = self._add_alternate("alt_reassign")
+        base = (
+            f"/api/admin/schedules/runs/{data['run_id']}"
+            f"/unplaced/{data['unplaced'][0]['meeting_id']}"
+        )
+        option = self.client.get(f"{base}/options/").data["alternate_professors"][0][
+            "options"
+        ][0]
+
+        response = self.client.post(
+            f"{base}/resolve/",
+            {
+                "day": option["day"],
+                "start_time": option["start_time"],
+                "room_id": option["room_id"],
+                "prof_id": alternate.id,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["unplaced"], [])
+        assignment = Assignment.objects.get(pk=data["unplaced"][0]["assignment_id"])
+        self.assertEqual(assignment.prof, alternate)
+
+    def test_resolve_rejects_professor_from_other_department(self):
+        data, _room, _subject, _section = self._generate_capped_unplaced()
+        other_dept = Department.objects.create(name="Other Dept")
+        user = User.objects.create_user(username="outsider", password="pass12345")
+        outsider = Professors.objects.create(user=user, department=other_dept)
+        base = (
+            f"/api/admin/schedules/runs/{data['run_id']}"
+            f"/unplaced/{data['unplaced'][0]['meeting_id']}"
+        )
+
+        response = self.client.post(
+            f"{base}/resolve/",
+            {"day": 0, "start_time": "07:00", "room_id": None, "prof_id": outsider.id},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("own department", response.data["error"])
+
+    def test_resolve_rejects_professor_already_teaching_section_subject(self):
+        data, _room, _subject, _section = self._generate_capped_unplaced()
+        alternate = self._add_alternate("alt_taken")
+        entry = data["unplaced"][0]
+        original = Assignment.objects.get(pk=entry["assignment_id"])
+        Assignment.objects.create(
+            prof=alternate,
+            subject=original.subject,
+            section=original.section,
+            term=self.term,
+        )
+        base = (
+            f"/api/admin/schedules/runs/{data['run_id']}"
+            f"/unplaced/{entry['meeting_id']}"
+        )
+
+        response = self.client.post(
+            f"{base}/resolve/",
+            {"day": 0, "start_time": "07:00", "room_id": None, "prof_id": alternate.id},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("already teaches", response.data["error"])
+
+    def test_resolve_cap_override_requires_flag(self):
+        data, _room, _subject, _section = self._generate_capped_unplaced()
+        base = (
+            f"/api/admin/schedules/runs/{data['run_id']}"
+            f"/unplaced/{data['unplaced'][0]['meeting_id']}"
+        )
+        option = self.client.get(f"{base}/options/").data["relaxed_options"][0]
+        payload = {
+            "day": option["day"],
+            "start_time": option["start_time"],
+            "room_id": option["room_id"],
+        }
+
+        strict = self.client.post(f"{base}/resolve/", payload, format="json")
+        self.assertEqual(strict.status_code, 400)
+
+        override = self.client.post(
+            f"{base}/resolve/", {**payload, "allow_caps": True}, format="json"
+        )
+        self.assertEqual(override.status_code, 200)
+        self.assertEqual(override.data["unplaced"], [])
+
+    def test_resolve_cap_override_still_rejects_double_booking(self):
+        data, _room, _subject, _section = self._generate_capped_unplaced()
+        placed = ScheduledClass.objects.filter(run_id=data["run_id"]).first()
+        base = (
+            f"/api/admin/schedules/runs/{data['run_id']}"
+            f"/unplaced/{data['unplaced'][0]['meeting_id']}"
+        )
+
+        response = self.client.post(
+            f"{base}/resolve/",
+            {
+                "day": placed.day,
+                "start_time": placed.start_time.strftime("%H:%M"),
+                "room_id": placed.room_id,
+                "allow_caps": True,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("conflicts with another class", response.data["error"])
+
+    def test_generate_scopes_to_import_batch(self):
+        subject = Subject.objects.create(code="CC101", title="Intro", units=3)
+        Room.objects.create(name="R101", capacity=40)
+        first = Section.objects.create(name="BSIT-3A", headcount=30)
+        second = Section.objects.create(name="BSIT-3B", headcount=30)
+        make_assignment(self.prof, subject, first, [("sync", 3)], term=self.term)
+        make_assignment(self.prof, subject, second, [("sync", 3)], term=self.term)
+        AvailabilityWindow.objects.create(
+            prof=self.prof, day=0, start_time=time(8, 0), end_time=time(17, 0)
+        )
+        batch = ImportBatch.objects.create(
+            filename="sections.xlsx",
+            manifest={"created": [{"model": "catalog.section", "pk": second.id}]},
+        )
+        self.auth(self.reg_token)
+
+        response = self.client.post(
+            "/api/schedules/generate",
+            {"algorithm": "greedy", "import_batch_id": batch.id},
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["class_count"], 1)
+        self.assertEqual(response.data["import_batch_filename"], "sections.xlsx")
+        run = ScheduleRun.objects.get(pk=response.data["run_id"])
+        self.assertEqual(run.import_batch, batch)
+        self.assertEqual(run.classes.get().assignment.section, second)
+
+    def test_generate_without_import_batch_is_unscoped(self):
+        subject = Subject.objects.create(code="CC101", title="Intro", units=3)
+        Room.objects.create(name="R101", capacity=40)
+        for name in ("BSIT-3A", "BSIT-3B"):
+            section = Section.objects.create(name=name, headcount=30)
+            make_assignment(self.prof, subject, section, [("sync", 3)], term=self.term)
+        AvailabilityWindow.objects.create(
+            prof=self.prof, day=0, start_time=time(8, 0), end_time=time(17, 0)
+        )
+        self.auth(self.reg_token)
+
+        response = self.client.post("/api/schedules/generate", {"algorithm": "greedy"})
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["class_count"], 2)
+        self.assertIsNone(response.data["import_batch_id"])
+        self.assertIsNone(ScheduleRun.objects.get(pk=response.data["run_id"]).import_batch)
+
+    def test_generate_rejects_rolled_back_import_batch(self):
+        batch = ImportBatch.objects.create(
+            filename="old.xlsx", status=ImportBatch.Status.ROLLED_BACK, manifest={}
+        )
+        self.auth(self.reg_token)
+
+        response = self.client.post(
+            "/api/schedules/generate",
+            {"algorithm": "greedy", "import_batch_id": batch.id},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("committed import batch", response.data["error"])
+
+    def test_generate_rejects_empty_scope_import_batch(self):
+        batch = ImportBatch.objects.create(filename="empty.xlsx", manifest={})
+        self.auth(self.reg_token)
+
+        response = self.client.post(
+            "/api/schedules/generate",
+            {"algorithm": "greedy", "import_batch_id": batch.id},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("no sections", response.data["error"])
 
 
 class SchedulePublishTests(ApiTestCase):

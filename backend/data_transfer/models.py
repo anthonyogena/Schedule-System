@@ -30,3 +30,20 @@ class ImportBatch(models.Model):
 
     def __str__(self):
         return f"Import {self.pk} ({self.filename or 'unnamed'}) [{self.status}]"
+
+    def scoped_ids(self):
+        """PKs of sections, subjects and assignments this batch created or updated."""
+        scope = {"section_ids": set(), "subject_ids": set(), "assignment_ids": set()}
+        bucket = {
+            "catalog.section": "section_ids",
+            "catalog.subject": "subject_ids",
+            "timetable.assignment": "assignment_ids",
+        }
+        manifest = self.manifest or {}
+        for entry in list(manifest.get("created", [])) + list(
+            manifest.get("updated", [])
+        ):
+            key = bucket.get(entry.get("model"))
+            if key is not None:
+                scope[key].add(entry.get("pk"))
+        return scope

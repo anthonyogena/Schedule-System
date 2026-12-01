@@ -68,6 +68,7 @@ import {
 } from '../../services/recentImport';
 import type {
   AutoAssignResult,
+  AlternateProfessorOption,
   GenerateSchedulePayload,
   GenerateScheduleResponse,
   ImportBatch,
@@ -314,6 +315,9 @@ export default function RegistrarScheduleManagementPage() {
   >('greedy');
   const [timeLimitS, setTimeLimitS] = useState<number | null>(30);
   const [selectedTermId, setSelectedTermId] = useState<number | null>(null);
+  const [selectedImportBatchId, setSelectedImportBatchId] = useState<
+    number | null
+  >(null);
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [generateAutoAssign, setGenerateAutoAssign] = useState(true);
@@ -327,6 +331,8 @@ export default function RegistrarScheduleManagementPage() {
   const [showAllUnplaced, setShowAllUnplaced] = useState(false);
   const [selectedOption, setSelectedOption] =
     useState<UnplacedOption | null>(null);
+  const [selectedProf, setSelectedProf] =
+    useState<AlternateProfessorOption | null>(null);
   const [allowGeneral, setAllowGeneral] = useState(false);
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
 
@@ -590,6 +596,9 @@ export default function RegistrarScheduleManagementPage() {
         ? { time_limit_s: timeLimitS }
         : {}),
       ...(effectiveTermId !== null ? { term_id: effectiveTermId } : {}),
+      ...(selectedImportBatchId !== null
+        ? { import_batch_id: selectedImportBatchId }
+        : {}),
     };
 
     generateSchedule.mutate(payload, {
@@ -633,6 +642,8 @@ export default function RegistrarScheduleManagementPage() {
           start_time: selectedOption.start_time,
           room_id: selectedOption.room_id,
           allow_general: allowGeneral,
+          prof_id: selectedOption.prof_id ?? null,
+          allow_caps: Boolean(selectedOption.labels?.length),
         },
       },
       {
@@ -659,6 +670,7 @@ export default function RegistrarScheduleManagementPage() {
           });
           setResolvingMeeting(null);
           setSelectedOption(null);
+          setSelectedProf(null);
           setAllowGeneral(false);
         },
       }
@@ -1614,7 +1626,8 @@ export default function RegistrarScheduleManagementPage() {
           <div>
             <CardTitle>Generate schedule</CardTitle>
             <p className='mt-1 text-body-sm text-text-secondary'>
-              Run the scheduling engine for all assignments in the active term.
+              Run the scheduling engine for all assignments in the active term,
+              or for a single imported dataset.
             </p>
           </div>
         </CardHeader>
@@ -1673,6 +1686,30 @@ export default function RegistrarScheduleManagementPage() {
               ))}
             </SelectField>
 
+            <SelectField
+              id='schedule-import-batch'
+              label='Dataset / imported file'
+              containerClassName='basis-[calc(50%-0.5rem)] min-w-0 sm:flex-1 sm:basis-0'
+              value={selectedImportBatchId ?? ''}
+              onChange={(event) =>
+                setSelectedImportBatchId(
+                  event.target.value ? Number(event.target.value) : null
+                )
+              }
+              disabled={batchesLoading}
+            >
+              <option value=''>All active records</option>
+              {(importBatches ?? [])
+                .filter((batch) => batch.status === 'committed')
+                .map((batch) => (
+                  <option key={batch.id} value={batch.id}>
+                    {`${batch.filename || `Batch #${batch.id}`} · ${new Date(
+                      batch.created_at
+                    ).toLocaleDateString()}`}
+                  </option>
+                ))}
+            </SelectField>
+
             <div className='flex basis-[calc(50%-0.5rem)] items-end min-w-0 sm:flex-1 sm:basis-0'>
               <Button
                 onClick={handleGenerate}
@@ -1722,6 +1759,11 @@ export default function RegistrarScheduleManagementPage() {
                 >
                   {generateResult.feasible ? 'Feasible' : 'Infeasible'}
                 </Badge>
+                {generateResult.import_batch_filename ? (
+                  <Badge tone='neutral' size='md'>
+                    {generateResult.import_batch_filename}
+                  </Badge>
+                ) : null}
                 <IconButton
                   label='Dismiss generation results'
                   size='sm'
@@ -1965,6 +2007,7 @@ export default function RegistrarScheduleManagementPage() {
             resolveUnplaced.reset();
             setResolvingMeeting(null);
             setSelectedOption(null);
+            setSelectedProf(null);
             setAllowGeneral(false);
           }
         }}
@@ -1982,6 +2025,7 @@ export default function RegistrarScheduleManagementPage() {
               onClick={() => {
                 setResolvingMeeting(null);
                 setSelectedOption(null);
+                setSelectedProf(null);
                 setAllowGeneral(false);
               }}
               disabled={resolveUnplaced.isPending}
@@ -2020,43 +2064,97 @@ export default function RegistrarScheduleManagementPage() {
             </label>
           )}
 
+          {(unplacedOptions.data?.alternate_professors.length ?? 0) > 0 && (
+            <SelectField
+              id='unplaced-professor'
+              label='Reassign to another professor'
+              value={selectedProf?.prof_id ?? ''}
+              onChange={(event) => {
+                const next = (unplacedOptions.data?.alternate_professors ?? []).find(
+                  (row) => String(row.prof_id) === event.target.value
+                );
+                setSelectedProf(next ?? null);
+                setSelectedOption(null);
+              }}
+            >
+              <option value=''>Keep current professor</option>
+              {(unplacedOptions.data?.alternate_professors ?? []).map((row) => (
+                <option key={row.prof_id} value={row.prof_id}>
+                  {`${row.prof_label} ${
+                    row.is_preferred ? '(Preferred)' : '(Same department)'
+                  }`}
+                </option>
+              ))}
+            </SelectField>
+          )}
+
           {unplacedOptions.isPending ? (
             <p className='text-body-sm text-text-secondary' role='status'>
               Finding conflict-free slots…
             </p>
           ) : unplacedOptions.isError ? (
             <Alert tone='danger'>Unable to load slot suggestions.</Alert>
-          ) : (unplacedOptions.data?.options.length ?? 0) === 0 ? (
-            <Alert tone='warning'>
-              No conflict-free slot found. Free a slot or allow a general room.
-            </Alert>
-          ) : (
-            <ul className='space-y-2'>
-              {unplacedOptions.data?.options.map((option) => (
-                <li
-                  key={`${option.day}-${option.start_time}-${option.room_id}`}
-                >
-                  <label className='flex cursor-pointer items-center gap-2 rounded-control border border-border bg-surface px-3 py-2 text-body-sm'>
-                    <input
-                      type='radio'
-                      name='unplaced-option'
-                      checked={
-                        selectedOption?.day === option.day &&
-                        selectedOption.start_time === option.start_time &&
-                        selectedOption.room_id === option.room_id
-                      }
-                      onChange={() => setSelectedOption(option)}
-                      className='text-apple-green-600'
-                    />
-                    <span>
-                      {option.day_display} {option.start_time}–
-                      {option.end_time} · {option.room_name}
-                    </span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-          )}
+          ) : (() => {
+              const relaxed = selectedProf
+                ? []
+                : unplacedOptions.data?.relaxed_options ?? [];
+              const visible =
+                selectedProf?.options ??
+                (unplacedOptions.data?.options.length
+                  ? unplacedOptions.data?.options
+                  : relaxed) ??
+                [];
+              if (visible.length === 0) {
+                return (
+                  <Alert tone='warning'>
+                    No conflict-free slot for this professor. Reassign above, or
+                    accept a slot that exceeds a working-hour limit.
+                  </Alert>
+                );
+              }
+              return (
+                <>
+                  {relaxed.length > 0 && (
+                    <Alert tone='warning'>
+                      These slots have no double-booking, but they exceed the
+                      professor&rsquo;s consecutive or daily hour limit.
+                    </Alert>
+                  )}
+                  <ul className='space-y-2'>
+                    {visible.map((option) => (
+                      <li
+                        key={`${option.prof_id ?? 'current'}-${option.day}-${option.start_time}-${option.room_id}`}
+                      >
+                        <label className='flex cursor-pointer items-center gap-2 rounded-control border border-border bg-surface px-3 py-2 text-body-sm'>
+                          <input
+                            type='radio'
+                            name='unplaced-option'
+                            checked={
+                              selectedOption?.day === option.day &&
+                              selectedOption.start_time === option.start_time &&
+                              selectedOption.room_id === option.room_id &&
+                              (selectedOption.prof_id ?? null) ===
+                                (option.prof_id ?? null)
+                            }
+                            onChange={() => setSelectedOption(option)}
+                            className='text-apple-green-600'
+                          />
+                          <span>
+                            {option.day_display} {option.start_time}–
+                            {option.end_time} · {option.room_name}
+                            {option.labels?.length ? (
+                              <span className='ml-2 text-caption text-danger'>
+                                {option.labels.join(' · ')}
+                              </span>
+                            ) : null}
+                          </span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              );
+            })()}
 
           {resolveUnplaced.error && (
             <Alert tone='danger'>

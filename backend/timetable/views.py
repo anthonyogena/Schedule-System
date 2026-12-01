@@ -20,6 +20,7 @@ from rest_framework import viewsets
 
 from catalog.models import Department, Room, Section, Subject, program_from_name
 from core.permissions import IsOwnerOrRegistrar, IsRegistrar, IsRegistrarOrReadOnly, IsProfessor, IsPublicReadOnly
+from data_transfer.models import ImportBatch
 from users.models import Professors
 from users.permissions import IsDepartmentHead
 from rest_framework.permissions import IsAuthenticated
@@ -427,6 +428,7 @@ class FeasibilityView(APIView):
             "auto_assign": serializers.BooleanField(required=False),
             "replace_auto": serializers.BooleanField(required=False),
             "force": serializers.BooleanField(required=False),
+            "import_batch_id": serializers.IntegerField(required=False),
         },
     ),
     responses={
@@ -502,6 +504,37 @@ class ScheduleGenerateView(APIView):
                 "on",
             }
 
+        batch = None
+        scope = None
+        raw_batch = request.data.get("import_batch_id")
+        if raw_batch not in (None, ""):
+            try:
+                batch_id = int(raw_batch)
+            except (TypeError, ValueError):
+                return Response(
+                    {"error": "import_batch_id must be an integer or null."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            batch = ImportBatch.objects.filter(
+                pk=batch_id, status=ImportBatch.Status.COMMITTED
+            ).first()
+            if batch is None:
+                return Response(
+                    {"error": "Select a committed import batch, or all active records."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            scope = batch.scoped_ids()
+            if not any(scope.values()):
+                return Response(
+                    {
+                        "error": (
+                            "This import batch contains no sections, subjects, "
+                            "or assignments to schedule."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         # Feasibility pre-check
         feasibility = check_feasibility(term)
         if not feasibility["feasible"] and not force:
@@ -518,9 +551,15 @@ class ScheduleGenerateView(APIView):
             auto_stats = auto_assign_professors(
                 term,
                 replace_auto=replace_auto,
+                section_ids=scope["section_ids"] if scope else None,
+                subject_ids=scope["subject_ids"] if scope else None,
             )
 
-        scenario = build_scenario(term=term)
+        scenario = build_scenario(
+            term=term,
+            section_ids=scope["section_ids"] if scope else None,
+            assignment_ids=scope["assignment_ids"] if scope else None,
+        )
         result = run(algorithm, scenario, time_limit_s=time_limit)
         unplaced_details = describe_unplaced(scenario, result.unplaced)
 
@@ -537,6 +576,7 @@ class ScheduleGenerateView(APIView):
                 breakdown=result.breakdown,
                 created_by=request.user,
                 term=term,
+                import_batch=batch,
                 unplaced=unplaced_details,
             )
 
@@ -567,6 +607,8 @@ class ScheduleGenerateView(APIView):
             "violations": result.violations,
             "warnings": result.warnings,
             "unplaced": unplaced_details,
+            "import_batch_id": batch.id if batch else None,
+            "import_batch_filename": batch.filename if batch else "",
         }
         if auto_stats is not None:
             payload["auto_assign"] = auto_stats
@@ -1180,7 +1222,7 @@ class ScheduleRunUnplacedOptionsView(APIView):
             "on",
         }
         try:
-            options = suggest_slots(
+            suggestions = suggest_slots(
                 run_obj, entry, allow_general=allow_general
             )
             general_available = general_room_available(run_obj, entry)
@@ -1192,7 +1234,7 @@ class ScheduleRunUnplacedOptionsView(APIView):
         return Response(
             {
                 "meeting": entry,
-                "options": options,
+                **suggestions,
                 "general_available": general_available,
             }
         )
@@ -1215,6 +1257,14 @@ class ScheduleRunUnplacedResolveView(APIView):
                 "yes",
                 "on",
             }
+        allow_caps = request.data.get("allow_caps", False)
+        if isinstance(allow_caps, str):
+            allow_caps = allow_caps.strip().lower() in {
+                "1",
+                "true",
+                "yes",
+                "on",
+            }
 
         try:
             day = int(day)
@@ -1228,6 +1278,15 @@ class ScheduleRunUnplacedResolveView(APIView):
                         "and room_id must be an integer or null."
                     )
                 },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        raw_prof = request.data.get("prof_id")
+        try:
+            prof_id = int(raw_prof) if raw_prof not in (None, "") else None
+        except (TypeError, ValueError):
+            return Response(
+                {"error": "prof_id must be an integer or null."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -1265,6 +1324,60 @@ class ScheduleRunUnplacedResolveView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
+            assignment = Assignment.objects.select_related(
+                "prof__department"
+            ).filter(pk=entry["assignment_id"]).first()
+            if assignment is None:
+                return Response(
+                    {"error": "The assignment for this meeting no longer exists."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            new_prof = None
+            if prof_id is not None and prof_id != assignment.prof_id:
+                new_prof = Professors.objects.filter(
+                    pk=prof_id, user__is_active=True
+                ).select_related("department").first()
+                if new_prof is None:
+                    return Response(
+                        {"error": "That professor is not active."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if new_prof.department_id != assignment.prof.department_id:
+                    return Response(
+                        {
+                            "error": (
+                                "Reassigning is limited to the assignment's "
+                                "own department."
+                            )
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if Assignment.objects.filter(
+                    prof=new_prof,
+                    subject=assignment.subject,
+                    section=assignment.section,
+                    term=assignment.term,
+                ).exists():
+                    return Response(
+                        {
+                            "error": (
+                                "That professor already teaches this subject "
+                                "for this section."
+                            )
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if run_obj.classes.filter(assignment=assignment).exists():
+                    return Response(
+                        {
+                            "error": (
+                                "This assignment already has placed meetings; "
+                                "reassigning would move them too."
+                            )
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
             try:
                 room = validate_slot(
                     run_obj,
@@ -1273,6 +1386,8 @@ class ScheduleRunUnplacedResolveView(APIView):
                     start_time,
                     room_id,
                     allow_general=allow_general,
+                    prof_id=new_prof.pk if new_prof else None,
+                    allow_caps=bool(allow_caps),
                 )
             except Assignment.DoesNotExist:
                 return Response(
@@ -1283,6 +1398,10 @@ class ScheduleRunUnplacedResolveView(APIView):
                 return Response(
                     {"error": str(error)}, status=status.HTTP_400_BAD_REQUEST
                 )
+
+            if new_prof is not None:
+                assignment.prof = new_prof
+                assignment.save(update_fields=["prof"])
 
             scheduled_class = ScheduledClass.objects.create(
                 run=run_obj,

@@ -1,10 +1,21 @@
 """Helpers for the meetings a scheduler run could not place."""
 
-from ..models import Assignment
+from catalog.models import ProfessorSubject
+from users.models import Professors
+
+from ..models import Assignment, AvailabilityWindow, BusyBlock
 
 from ..analytics.conflicts import audit_conflicts
-from ..engines.scenario import DAY_NAMES, Meeting, Placement
+from ..engines.scenario import (
+    DAY_NAMES,
+    Availability,
+    Busy,
+    Meeting,
+    Placement,
+    Scenario,
+)
 from ..engines.slots import (
+    cap_breaches,
     free_rooms,
     is_time_free,
     legal_rooms,
@@ -28,21 +39,20 @@ def _split_label(label: str):
 
 
 def _meeting_from_assignment(
-    assignment, mode, duration_slots, meeting_id
+    assignment, mode, duration_slots, meeting_id, prof=None
 ) -> Meeting:
+    prof = prof or assignment.prof
     return Meeting(
         meeting_id=meeting_id,
         assignment_id=assignment.pk,
-        prof_id=assignment.prof_id,
-        prof_label=str(assignment.prof),
+        prof_id=prof.pk,
+        prof_label=str(prof),
         subject_label=str(assignment.subject),
         section_id=assignment.section_id,
         section_name=assignment.section.name,
         section_headcount=assignment.section.headcount,
         duration_slots=duration_slots,
-        department=(
-            assignment.prof.department.name if assignment.prof.department else ""
-        ),
+        department=prof.department.name if prof.department else "",
         mode=mode,
     )
 
@@ -119,7 +129,7 @@ def run_scenario_and_placements(run):
     return scenario, placed
 
 
-def _assignment_meeting(entry):
+def _assignment_meeting(entry, prof=None):
     assignment = Assignment.objects.select_related(
         "prof__department", "subject", "section"
     ).get(pk=entry["assignment_id"])
@@ -128,19 +138,68 @@ def _assignment_meeting(entry):
         entry.get("mode"),
         int(entry.get("duration_slots") or 1),
         0,
+        prof=prof,
     )
 
 
-def suggest_slots(run, entry, allow_general=False, limit=10):
-    """Return conflict-free (day, start, room) options for an unplaced meeting."""
-    if int(entry.get("assignment_id") or 0) <= 0:
-        return []
+def _candidate_scenario(scenario, professor):
+    """Scenario copy that knows a candidate professor's windows, busy blocks and caps.
 
-    scenario, placed = run_scenario_and_placements(run)
-    meeting = _assignment_meeting(entry)
+    ``build_scenario`` only loads these for professors who already hold an
+    assignment in the term, but a reassignment candidate may hold none yet.
+    """
+    availability = [
+        row for row in scenario.availability if row.prof_id != professor.pk
+    ] + [
+        Availability(
+            prof_id=professor.pk,
+            day=window.day,
+            start=window.start_time.hour * 60 + window.start_time.minute,
+            end=window.end_time.hour * 60 + window.end_time.minute,
+            is_preferred=window.is_preferred,
+        )
+        for window in AvailabilityWindow.objects.filter(prof=professor)
+    ]
+    busy = [
+        row for row in scenario.busy if row.prof_id != professor.pk
+    ] + [
+        Busy(
+            prof_id=professor.pk,
+            day=block.day,
+            start=block.start_time.hour * 60 + block.start_time.minute,
+            end=block.end_time.hour * 60 + block.end_time.minute,
+        )
+        for block in BusyBlock.objects.filter(prof=professor)
+    ]
+    daily_hours = dict(scenario.prof_daily_hours)
+    daily_hours[professor.pk] = professor.max_daily_hours
+    max_consecutive = dict(scenario.prof_max_consecutive)
+    max_consecutive[professor.pk] = professor.max_consecutive
+    return Scenario(
+        rooms=scenario.rooms,
+        meetings=scenario.meetings,
+        availability=availability,
+        busy=busy,
+        prof_daily_hours=daily_hours,
+        prof_max_consecutive=max_consecutive,
+        day_ranges=scenario.day_ranges,
+        slot_minutes=scenario.slot_minutes,
+    )
 
-    options = []
-    for day, start in legal_time_slots(scenario, meeting, placed):
+
+def _option_rows(
+    scenario, placed, meeting, allow_general, limit, ignore_caps=False
+):
+    """Slot rows for one meeting, excluding every hard overlap."""
+    strict_slots = (
+        set(legal_time_slots(scenario, meeting, placed)) if ignore_caps else None
+    )
+    rows = []
+    for day, start in legal_time_slots(
+        scenario, meeting, placed, ignore_caps=ignore_caps
+    ):
+        if strict_slots is not None and (day, start) in strict_slots:
+            continue
         if not is_time_free(scenario, placed, meeting, day, start):
             continue
         if _is_async(meeting):
@@ -150,8 +209,13 @@ def suggest_slots(run, entry, allow_general=False, limit=10):
                 scenario, placed, meeting, day, start, allow_general
             )
         end = start + minutes(scenario, meeting.duration_slots)
+        labels = (
+            cap_breaches(scenario, placed, meeting, day, start)
+            if ignore_caps
+            else []
+        )
         for room in rooms:
-            options.append(
+            rows.append(
                 {
                     "day": day,
                     "day_display": DAY_NAMES[day],
@@ -159,11 +223,99 @@ def suggest_slots(run, entry, allow_general=False, limit=10):
                     "end_time": f"{end // 60:02d}:{end % 60:02d}",
                     "room_id": room.id if room else None,
                     "room_name": room.name if room else "No room (async)",
+                    "prof_id": meeting.prof_id,
+                    "labels": labels,
                 }
             )
-            if len(options) >= limit:
-                return options
-    return options
+            if len(rows) >= limit:
+                return rows
+    return rows
+
+
+def _alternate_professors(
+    scenario, placed, assignment, entry, allow_general, limit=5
+):
+    """Same-department professors who can host this meeting, preferred first."""
+    department_id = assignment.prof.department_id
+    if department_id is None:
+        return []
+
+    qualified_ids = set(
+        ProfessorSubject.objects.filter(
+            subject=assignment.subject, professor__department_id=department_id
+        ).values_list("professor_id", flat=True)
+    )
+    # Someone who already holds this subject+section+term cannot take it again
+    # (unique_prof_subject_section_term).
+    taken_ids = set(
+        Assignment.objects.filter(
+            subject=assignment.subject,
+            section=assignment.section,
+            term=assignment.term,
+        ).values_list("prof_id", flat=True)
+    )
+
+    rows = []
+    for professor in (
+        Professors.objects.filter(
+            user__is_active=True, department_id=department_id
+        )
+        .exclude(pk=assignment.prof_id)
+        .select_related("user", "department")
+    ):
+        if professor.pk in taken_ids:
+            continue
+        meeting = _assignment_meeting(entry, prof=professor)
+        options = _option_rows(
+            _candidate_scenario(scenario, professor), placed, meeting, allow_general, 5
+        )
+        if not options:
+            continue
+        rows.append(
+            {
+                "prof_id": professor.pk,
+                "prof_label": str(professor),
+                "department": professor.department.name,
+                # is_preferred means "has a ProfessorSubject preference link",
+                # not the ProfessorSubject.is_preferred flag.
+                "is_preferred": professor.pk in qualified_ids,
+                "options": options,
+            }
+        )
+
+    rows.sort(key=lambda row: (not row["is_preferred"], row["prof_label"]))
+    return rows[:limit]
+
+
+def suggest_slots(run, entry, allow_general=False, limit=10):
+    """Resolve options for an unplaced meeting.
+
+    Returns strict conflict-free options; when none exist it also returns
+    overlap-free slots that only breach the professor's daily/consecutive caps
+    and same-department professors who could take the meeting instead.
+    """
+    empty = {"options": [], "relaxed_options": [], "alternate_professors": []}
+    if int(entry.get("assignment_id") or 0) <= 0:
+        return empty
+
+    scenario, placed = run_scenario_and_placements(run)
+    meeting = _assignment_meeting(entry)
+    options = _option_rows(scenario, placed, meeting, allow_general, limit)
+    if options:
+        return {**empty, "options": options}
+
+    assignment = Assignment.objects.select_related(
+        "prof__department", "subject", "section"
+    ).get(pk=entry["assignment_id"])
+    return {
+        "options": [],
+        "relaxed_options": _option_rows(
+            scenario, placed, meeting, allow_general, limit, ignore_caps=True
+        ),
+        "alternate_professors": _alternate_professors(
+            scenario, placed, assignment, entry, allow_general
+        ),
+    }
 
 
 def general_room_available(run, entry):
@@ -179,13 +331,37 @@ def general_room_available(run, entry):
     )
 
 
-def validate_slot(run, entry, day, start_time, room_id, allow_general=False):
-    """Return the chosen room, or raise ValueError when the slot is invalid."""
-    scenario, placed = run_scenario_and_placements(run)
-    meeting = _assignment_meeting(entry)
-    start = start_time.hour * 60 + start_time.minute
+def validate_slot(
+    run,
+    entry,
+    day,
+    start_time,
+    room_id,
+    allow_general=False,
+    prof_id=None,
+    allow_caps=False,
+):
+    """Return the chosen room, or raise ValueError when the slot is invalid.
 
-    if (day, start) not in legal_time_slots(scenario, meeting, placed):
+    Hard double-booking (professor, section, room) is never relaxed. Only the
+    daily/consecutive caps can be waived by the registrar via ``allow_caps``.
+    """
+    scenario, placed = run_scenario_and_placements(run)
+    prof = None
+    if prof_id is not None:
+        prof = Professors.objects.filter(pk=int(prof_id)).select_related(
+            "department"
+        ).first()
+        if prof is None:
+            raise ValueError("That professor does not exist.")
+    meeting = _assignment_meeting(entry, prof=prof)
+    start = start_time.hour * 60 + start_time.minute
+    if prof is not None:
+        scenario = _candidate_scenario(scenario, prof)
+
+    if (day, start) not in legal_time_slots(
+        scenario, meeting, placed, ignore_caps=allow_caps
+    ):
         raise ValueError("That time is not available for this meeting.")
     if not is_time_free(scenario, placed, meeting, day, start):
         raise ValueError("That time conflicts with another class.")

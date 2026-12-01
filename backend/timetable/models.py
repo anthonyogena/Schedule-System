@@ -233,6 +233,13 @@ class ScheduleRun(models.Model):
         null=True,
         blank=True,
     )
+    import_batch = models.ForeignKey(
+        "data_transfer.ImportBatch",
+        on_delete=models.SET_NULL,
+        related_name="schedule_runs",
+        null=True,
+        blank=True,
+    )
     published = models.BooleanField(default=False)
     unplaced = models.JSONField(default=list, blank=True)
 

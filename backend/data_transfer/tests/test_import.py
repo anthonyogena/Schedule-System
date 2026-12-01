@@ -6,6 +6,7 @@ from datetime import date, time as dtime
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.test import TestCase
 from openpyxl import load_workbook
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
@@ -2470,4 +2471,36 @@ class ImportBatchDeleteTests(APITestCase):
         self.assertIn(response.status_code, (401, 403))
         self.assertTrue(
             ImportBatch.objects.filter(pk=self.batch.pk).exists()
+        )
+
+
+class ImportBatchScopeTests(TestCase):
+    def test_scoped_ids_reads_created_and_updated(self):
+        batch = ImportBatch.objects.create(
+            filename="scope.xlsx",
+            manifest={
+                "created": [
+                    {"model": "catalog.section", "pk": 4},
+                    {"model": "timetable.assignment", "pk": 9},
+                ],
+                "updated": [
+                    {"model": "catalog.subject", "pk": 7, "before": {}},
+                    {"model": "catalog.section", "pk": 5, "before": {}},
+                    {"model": "users.professors", "pk": 3, "before": {}},
+                ],
+            },
+        )
+
+        scope = batch.scoped_ids()
+
+        self.assertEqual(scope["section_ids"], {4, 5})
+        self.assertEqual(scope["subject_ids"], {7})
+        self.assertEqual(scope["assignment_ids"], {9})
+
+    def test_scoped_ids_is_empty_without_manifest(self):
+        batch = ImportBatch.objects.create(filename="empty.xlsx", manifest={})
+
+        self.assertEqual(
+            batch.scoped_ids(),
+            {"section_ids": set(), "subject_ids": set(), "assignment_ids": set()},
         )

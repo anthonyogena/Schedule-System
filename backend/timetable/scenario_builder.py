@@ -4,6 +4,8 @@ This is the only Django-touching piece of the solver. It stays out of the
 ``engines`` package so that package remains importable without a database.
 """
 
+from django.db.models import Q
+
 from catalog.models import ProfessorSubject, Room
 from users.models import Professors, ProfessorPreference
 
@@ -20,10 +22,13 @@ def get_active_term():
     return AcademicTerm.objects.filter(is_active=True).first()
 
 
-def build_scenario(term=None) -> Scenario:
+def build_scenario(term=None, section_ids=None, assignment_ids=None) -> Scenario:
     """
     Build a scenario for the given term.
     If term is None, uses the active term.
+
+    ``section_ids`` / ``assignment_ids`` optionally narrow the scenario to an
+    import batch; both default to ``None`` (all active records in the term).
     """
     if term is None:
         term = get_active_term()
@@ -46,11 +51,17 @@ def build_scenario(term=None) -> Scenario:
 
     meetings = []
     meeting_id = 1
-    for assignment in Assignment.objects.select_related(
+    assignments = Assignment.objects.select_related(
         "prof__department", "subject", "section"
     ).prefetch_related("meetings").filter(
         term=term, section__is_active=True, subject__is_active=True
-    ):
+    )
+    if section_ids is not None or assignment_ids is not None:
+        assignments = assignments.filter(
+            Q(section_id__in=section_ids or [])
+            | Q(pk__in=assignment_ids or [])
+        )
+    for assignment in assignments:
         headcount = assignment.section.headcount
         department = (
             assignment.prof.department.name if assignment.prof.department else ""

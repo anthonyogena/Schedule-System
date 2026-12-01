@@ -509,6 +509,128 @@ class AutoAssignServiceTests(TestCase):
         self.assertEqual(assignment.prof, cs_prof)
 
 
+    def test_tier2_assigns_same_department_professor_without_qualification(self):
+        subject = make_subject("COSC 50")
+        section = make_section("BSCS 1-A", "BSCS")
+        require(section, subject)
+        blocked = make_professor(self.dept, "prof_tier1_capped", max_daily_hours=0)
+        qualify(blocked, subject)
+        fallback = make_professor(self.dept, "prof_tier2")
+        AvailabilityWindow.objects.create(
+            prof=fallback, day=0, start_time=time(8, 0), end_time=time(12, 0)
+        )
+
+        result = auto_assign_professors(self.term)
+
+        self.assertEqual(result["created"], 1)
+        self.assertEqual(Assignment.objects.get().prof, fallback)
+
+    def test_tier2_is_not_used_when_tier1_has_capacity(self):
+        subject = make_subject("COSC 50")
+        require(make_section("BSCS 1-A", "BSCS"), subject)
+        preferred = make_professor(self.dept, "prof_tier1")
+        qualify(preferred, subject)
+        AvailabilityWindow.objects.create(
+            prof=preferred, day=0, start_time=time(8, 0), end_time=time(12, 0)
+        )
+        fallback = make_professor(self.dept, "prof_tier2")
+        AvailabilityWindow.objects.create(
+            prof=fallback, day=0, start_time=time(8, 0), end_time=time(12, 0)
+        )
+
+        auto_assign_professors(self.term)
+
+        self.assertEqual(Assignment.objects.get().prof, preferred)
+
+    def test_tier2_picks_least_loaded_professor(self):
+        subject = make_subject("COSC 50")
+        require(make_section("BSCS 1-A", "BSCS"), subject)
+        blocked = make_professor(self.dept, "prof_tier1_capped", max_daily_hours=0)
+        qualify(blocked, subject)
+
+        busy = make_professor(self.dept, "prof_tier2_busy")
+        free = make_professor(self.dept, "prof_tier2_free")
+        for professor in (busy, free):
+            AvailabilityWindow.objects.create(
+                prof=professor, day=0, start_time=time(8, 0), end_time=time(18, 0)
+            )
+        other_section = make_section("BSCS 2-A", "BSCS")
+        other_subject = make_subject("COSC 60")
+        manual = Assignment.objects.create(
+            prof=busy,
+            subject=other_subject,
+            section=other_section,
+            term=self.term,
+            source=Assignment.Source.MANUAL,
+        )
+        MeetingSlot.objects.create(
+            assignment=manual, order=1, mode=MeetingSlot.Mode.SYNC, duration_slots=3
+        )
+
+        auto_assign_professors(self.term)
+
+        self.assertEqual(Assignment.objects.get(section__name="BSCS 1-A").prof, free)
+
+    def test_tier2_requires_availability_windows(self):
+        subject = make_subject("COSC 50")
+        require(make_section("BSCS 1-A", "BSCS"), subject)
+        blocked = make_professor(self.dept, "prof_tier1_capped", max_daily_hours=0)
+        qualify(blocked, subject)
+        make_professor(self.dept, "prof_tier2_no_windows")
+
+        result = auto_assign_professors(self.term)
+
+        self.assertEqual(result["created"], 0)
+        self.assertEqual(result["unmatched"], 1)
+
+    def test_tier2_respects_department_scope_argument(self):
+        other_dept = make_department("Department of Management")
+        subject = make_subject("COSC 50")
+        require(make_section("BSCS 1-A", "BSCS"), subject)
+        for department, name in (
+            (self.dept, "prof_tier1_cs"),
+            (other_dept, "prof_tier1_mgmt"),
+        ):
+            qualify(make_professor(department, name, max_daily_hours=0), subject)
+        cs_fallback = make_professor(self.dept, "prof_tier2_cs")
+        mgmt_fallback = make_professor(other_dept, "prof_tier2_mgmt")
+        for professor in (cs_fallback, mgmt_fallback):
+            AvailabilityWindow.objects.create(
+                prof=professor, day=0, start_time=time(8, 0), end_time=time(12, 0)
+            )
+
+        auto_assign_professors(self.term, department=self.dept)
+
+        self.assertEqual(Assignment.objects.get().prof, cs_fallback)
+
+    def test_tier2_ignores_subjects_no_department_claims(self):
+        subject = make_subject("COSC 50")
+        require(make_section("BSCS 1-A", "BSCS"), subject)
+        fallback = make_professor(self.dept, "prof_no_subject_link")
+        AvailabilityWindow.objects.create(
+            prof=fallback, day=0, start_time=time(8, 0), end_time=time(12, 0)
+        )
+
+        result = auto_assign_professors(self.term)
+
+        self.assertEqual(result["created"], 0)
+        self.assertEqual(result["unmatched"], 1)
+
+    def test_section_scope_limits_requirements(self):
+        subject = make_subject("COSC 50")
+        first = make_section("BSCS 1-A", "BSCS")
+        second = make_section("BSCS 1-B", "BSCS")
+        require(first, subject)
+        require(second, subject)
+        professor = make_professor(self.dept, "prof_scope")
+        qualify(professor, subject)
+
+        result = auto_assign_professors(self.term, section_ids=[first.id])
+
+        self.assertEqual(result["created"], 1)
+        self.assertEqual(Assignment.objects.get().section, first)
+
+
 class AutoAssignApiTests(APITestCase):
     def setUp(self):
         self.registrar = User.objects.create_user(

@@ -153,6 +153,8 @@ export function useResolveUnplaced() {
         start_time: string;
         room_id: number | null;
         allow_general: boolean;
+        prof_id?: number | null;
+        allow_caps?: boolean;
       };
     }) =>
       generateManagementService.resolveUnplaced(runId, meetingId, payload),
