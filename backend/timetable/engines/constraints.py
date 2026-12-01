@@ -1,7 +1,7 @@
 """Hard-constraint validation shared by all engines."""
 
 from collections import defaultdict
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from .scenario import Meeting, Placement, Scenario, minutes_to_clock
 from .slots import (
@@ -275,6 +275,69 @@ def count_conflicts(
         ):
             conflicts += 1
     return conflicts
+
+
+def meeting_violation_count(
+    scenario: Scenario,
+    placed: Dict[int, Placement],
+    meeting: Meeting,
+    day: int,
+    start: int,
+    room_id: Optional[int] = None,
+) -> int:
+    """Count hard-rule breaches caused by placing one meeting at (day, start).
+
+    O(len(placed)): only the candidate meeting is evaluated, so local-search
+    engines can score thousands of candidates per second. ``hard_violations``
+    stays the authoritative whole-schedule validator.
+    """
+    if day not in scenario.day_ranges:
+        return 1
+
+    meeting_map = scenario.meeting_map()
+    duration = minutes(scenario, meeting.duration_slots)
+    violations = 0
+    daily_minutes = 0
+    occupied: set[int] = set()
+    day_start = scenario.day_ranges[day][0]
+
+    for meeting_id, placement in placed.items():
+        if meeting_id == meeting.meeting_id:
+            continue
+        if placement.day != day:
+            continue
+        other = meeting_map[meeting_id]
+        other_duration = minutes(scenario, other.duration_slots)
+        if overlaps(
+            start, start + duration, placement.start, placement.start + other_duration
+        ) and (
+            other.prof_id == meeting.prof_id
+            or other.section_id == meeting.section_id
+            or (room_id is not None and placement.room_id == room_id)
+        ):
+            violations += 1
+        if other.prof_id == meeting.prof_id:
+            daily_minutes += other_duration
+            first = (placement.start - day_start) // scenario.slot_minutes
+            occupied.update(range(first, first + other.duration_slots))
+
+    if daily_minutes + duration > scenario.max_daily_hours(meeting.prof_id) * 60:
+        violations += 1
+
+    first = (start - day_start) // scenario.slot_minutes
+    occupied.update(range(first, first + meeting.duration_slots))
+    run_start = first
+    while run_start - 1 in occupied:
+        run_start -= 1
+    run_end = first
+    while run_end in occupied:
+        run_end += 1
+    if (run_end - run_start) * scenario.slot_minutes > (
+        scenario.max_consecutive(meeting.prof_id) * 60
+    ):
+        violations += 1
+
+    return violations
 
 
 def _label(meeting_map: Dict[int, Meeting], meeting_id: int) -> str:

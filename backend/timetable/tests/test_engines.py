@@ -92,6 +92,35 @@ def _trap_scenario():
     return Scenario(rooms=rooms, meetings=meetings, availability=availability)
 
 
+def _dense_three_hour_scenario():
+    """3h blocks with max_consecutive=5: two adjacent blocks are a 6h run.
+
+    The cap forces a 1h gap between a professor's 3h meetings, so a schedule
+    that packs them back-to-back must be rejected, not persisted.
+    """
+    rooms = [_room(rid, 40) for rid in (1, 2, 3)]
+    meetings = []
+    mid = 1
+    for prof_id in (1, 2, 3, 4):
+        for section_id in (1, 2):
+            meetings.append(
+                _meeting(mid, prof_id=prof_id, section_id=section_id, duration=3)
+            )
+            mid += 1
+    availability = [
+        Availability(prof_id=prof_id, day=day, start=7 * 60, end=19 * 60)
+        for prof_id in (1, 2, 3, 4)
+        for day in range(5)
+    ]
+    return Scenario(
+        rooms=rooms,
+        meetings=meetings,
+        availability=availability,
+        prof_daily_hours={prof_id: 10 for prof_id in (1, 2, 3, 4)},
+        prof_max_consecutive={prof_id: 5 for prof_id in (1, 2, 3, 4)},
+    )
+
+
 class GreedyEngineTests(SimpleTestCase):
     def test_greedy_places_everything_on_loose_scenario(self):
         scenario = _loose_scenario()
@@ -187,6 +216,12 @@ class MinConflictsEngineTests(SimpleTestCase):
 
         self.assertFalse(any("double-booked" in v for v in result.violations))
         self.assertTrue(result.unplaced)
+
+    def test_min_conflicts_keeps_max_consecutive_on_three_hour_blocks(self):
+        result = run("min_conflicts", _dense_three_hour_scenario(), seed=0)
+
+        self.assertEqual(result.violations, [])
+        self.assertEqual(len(result.classes), 8)
 
 
 class ConstraintValidationTests(SimpleTestCase):
