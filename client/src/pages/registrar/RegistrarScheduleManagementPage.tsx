@@ -144,6 +144,15 @@ function formatRuntime(runtimeMs: number) {
   return `${Math.round(runtimeMs)} ms`;
 }
 
+// The engine appends every unplaced meeting label to one violation string.
+// Collapse it to a count so the alert stays readable; details live below.
+function formatViolation(violation: string) {
+  const match = violation.match(/^(\d+) meeting\(s\) not placed/);
+  return match
+    ? `${match[1]} meeting(s) not placed — see the Unplaced meetings list below.`
+    : violation;
+}
+
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -315,6 +324,7 @@ export default function RegistrarScheduleManagementPage() {
   const [published, setPublished] = useState(false);
   const [resolvingMeeting, setResolvingMeeting] =
     useState<UnplacedMeeting | null>(null);
+  const [showAllUnplaced, setShowAllUnplaced] = useState(false);
   const [selectedOption, setSelectedOption] =
     useState<UnplacedOption | null>(null);
   const [allowGeneral, setAllowGeneral] = useState(false);
@@ -570,6 +580,7 @@ export default function RegistrarScheduleManagementPage() {
     setGenerateResult(null);
     setPublished(false);
     setElapsedSeconds(0);
+    setShowAllUnplaced(false);
     setIsGenerating(true);
 
     const payload: GenerateSchedulePayload = {
@@ -1811,7 +1822,7 @@ export default function RegistrarScheduleManagementPage() {
                 <Alert tone='danger' title='Violations'>
                   <ul className='list-disc space-y-1 pl-4'>
                     {generateResult.violations.slice(0, 10).map((violation, index) => (
-                      <li key={index}>{violation}</li>
+                      <li key={index}>{formatViolation(violation)}</li>
                     ))}
                   </ul>
                   {generateResult.violations.length > 10 && (
@@ -1825,7 +1836,9 @@ export default function RegistrarScheduleManagementPage() {
               {generateResult.unplaced.length > 0 && (
                 <Alert tone='warning' title='Unplaced meetings' className='text-caption'>
                   <ul className='max-h-48 space-y-1.5 overflow-y-auto pr-1'>
-                    {generateResult.unplaced.slice(0, 10).map((meeting) => (
+                    {generateResult.unplaced
+                      .slice(0, showAllUnplaced ? undefined : 10)
+                      .map((meeting) => (
                       <li
                         key={meeting.meeting_id}
                         className='flex flex-wrap items-start justify-between gap-2'
@@ -1872,9 +1885,15 @@ export default function RegistrarScheduleManagementPage() {
                     ))}
                   </ul>
                   {generateResult.unplaced.length > 10 && (
-                    <p className='mt-1'>
-                      and {generateResult.unplaced.length - 10} more.
-                    </p>
+                    <button
+                      type='button'
+                      onClick={() => setShowAllUnplaced((current) => !current)}
+                      className='mt-1 text-caption font-medium text-apple-green-700 hover:underline'
+                    >
+                      {showAllUnplaced
+                        ? 'Show fewer'
+                        : `Show all ${generateResult.unplaced.length}`}
+                    </button>
                   )}
                 </Alert>
               )}

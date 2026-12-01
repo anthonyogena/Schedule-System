@@ -683,6 +683,91 @@ class ImportEmailProfessorsTests(ImportTestCase):
             )
         )
 
+    def test_availability_accepts_professor_email_reference(self):
+        self.auth(self.reg_token)
+        sheets = self._core_sheets(
+            [
+                [
+                    None,
+                    "roberto.mendoza@cvsu.edu.ph",
+                    "Roberto",
+                    "Mendoza",
+                    self.dept.id,
+                    6,
+                    3,
+                ],
+            ]
+        )
+        sheets.update(
+            {
+                "Assignments": [
+                    ["id", "professor_id", "subject_id", "section_id"]
+                ],
+                "Meetings": [["id", "assignment_id", "order", "mode"]],
+                "Availability": [
+                    [
+                        "id",
+                        "professor_id",
+                        "professor_email",
+                        "day",
+                        "start_time",
+                        "end_time",
+                    ],
+                    # Email in professor_id (v13 layout)...
+                    [
+                        None,
+                        "Roberto.Mendoza@CVSU.edu.ph",
+                        None,
+                        "Monday",
+                        "08:00",
+                        "10:00",
+                    ],
+                    # ...and the explicit professor_email column.
+                    [
+                        None,
+                        None,
+                        "roberto.mendoza@cvsu.edu.ph",
+                        "Tuesday",
+                        "08:00",
+                        "10:00",
+                    ],
+                ],
+                "BusyBlocks": [
+                    [
+                        "id",
+                        "professor_id",
+                        "professor_email",
+                        "day",
+                        "start_time",
+                        "end_time",
+                    ]
+                ],
+            }
+        )
+        xlsx = self._make_xlsx(sheets)
+        response = self.client.post(
+            self.url_preview, {"file": xlsx}, format="multipart"
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data["valid"], response.data.get("errors"))
+        self.assertFalse(
+            any("not found" in e["message"] for e in response.data["errors"])
+        )
+
+        token = response.data["preview_token"]
+        commit = self.client.post(
+            self.url_commit, {"preview_token": token}, format="json"
+        )
+        self.assertEqual(commit.status_code, 200)
+        self.assertTrue(commit.data["committed"])
+
+        prof = Professors.objects.get(
+            user__email__iexact="roberto.mendoza@cvsu.edu.ph"
+        )
+        windows = AvailabilityWindow.objects.filter(prof=prof).order_by("day")
+        self.assertEqual(windows.count(), 2)
+        self.assertEqual([window.day for window in windows], [0, 1])
+
 
 class ImportSectionProgramTests(ImportTestCase):
     def test_supplied_program_persists_and_blank_derives(self):

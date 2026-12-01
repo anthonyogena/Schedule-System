@@ -1071,9 +1071,8 @@ export function useDeleteProfessorSubject(departmentId: number) {
 
 export function useSectionSubjects(sectionId?: number) {
   return useQuery({
-    queryKey: ['section-subjects', sectionId],
+    queryKey: ['section-subjects', sectionId ?? null],
     queryFn: () => scheduleService.getSectionSubjects(sectionId),
-    enabled: Boolean(sectionId),
   });
 }
 

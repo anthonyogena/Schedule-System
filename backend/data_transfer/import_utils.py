@@ -53,8 +53,11 @@ REQUIRED_COLUMNS = {
     "Curriculum": ["program", "year_level", "semester", "subject_code"],
     "Assignments": ["professor_id", "subject_id", "section_id"],
     "Meetings": ["assignment_id", "order", "mode"],
-    "Availability": ["professor_id", "day", "start_time", "end_time"],
-    "BusyBlocks": ["professor_id", "day", "start_time", "end_time"],
+    # Availability/BusyBlocks rows need professor_id OR professor_email;
+    # professor_id may itself be a numeric id or an email. Enforced in
+    # _validate_rows.
+    "Availability": ["day", "start_time", "end_time"],
+    "BusyBlocks": ["day", "start_time", "end_time"],
 }
 
 OPTIONAL_COLUMNS = {
@@ -83,8 +86,8 @@ OPTIONAL_COLUMNS = {
     "Curriculum": [],
     "Assignments": ["term_id"],
     "Meetings": ["duration_slots"],
-    "Availability": ["is_preferred"],
-    "BusyBlocks": [],
+    "Availability": ["professor_id", "is_preferred", "professor_email"],
+    "BusyBlocks": ["professor_id", "professor_email"],
 }
 
 ALL_COLUMNS = {k: REQUIRED_COLUMNS[k] + OPTIONAL_COLUMNS[k] for k in SHEET_MODELS}
@@ -355,6 +358,17 @@ def parse_bool(value: Any) -> bool | None:
     if isinstance(value, str):
         return value.strip().lower() in ("true", "1", "yes", "y", "t")
     return bool(value)
+
+
+def _professor_ref(row: dict) -> str:
+    """Raw professor reference from an Availability/BusyBlocks row.
+
+    ``professor_id`` may be a numeric id or an email; ``professor_email`` is
+    the explicit alternative column.
+    """
+    return str(
+        row.get("professor_id") or row.get("professor_email") or ""
+    ).strip()
 
 
 def parse_mode(value: Any) -> str | None:
@@ -732,6 +746,17 @@ class ImportProcessor:
                             row_num,
                             "email",
                             "Professors row requires 'email' (or legacy 'user_id')",
+                        )
+                    )
+                if sheet_name in ("Availability", "BusyBlocks") and not _professor_ref(row):
+                    result.valid = False
+                    result.errors.append(
+                        ImportError(
+                            sheet_name,
+                            row_num,
+                            "professor_id",
+                            f"{sheet_name} row requires 'professor_id' "
+                            "(numeric id or email) or 'professor_email'",
                         )
                     )
                 for col, val in row.items():
@@ -1280,17 +1305,52 @@ class ImportProcessor:
                     result.errors.append(ImportError("Meetings", row.get("_row_num", 0), "order", f"Duplicate order {order} for assignment {aid}"))
                 assignment_keys.add((aid, order))
 
-        for row in parsed_data.get("Availability", []):
-            pid = row.get("professor_id")
-            if pid and pid not in prof_ids:
-                result.valid = False
-                result.errors.append(ImportError("Availability", row.get("_row_num", 0), "professor_id", f"Professor {pid} not found"))
-
-        for row in parsed_data.get("BusyBlocks", []):
-            pid = row.get("professor_id")
-            if pid and pid not in prof_ids:
-                result.valid = False
-                result.errors.append(ImportError("BusyBlocks", row.get("_row_num", 0), "professor_id", f"Professor {pid} not found"))
+        # Availability/BusyBlocks reference professors by numeric id (existing
+        # DB id or this workbook's Professors.id) or by email. Email lets
+        # workbooks that leave Professors.id blank still attach windows.
+        if parsed_data.get("Availability") or parsed_data.get("BusyBlocks"):
+            workbook_prof_ids = {
+                parse_int(r.get("id"))
+                for r in parsed_data.get("Professors", [])
+                if parse_int(r.get("id")) is not None
+            }
+            workbook_prof_emails = {
+                normalize_email(str(r.get("email") or ""))
+                for r in parsed_data.get("Professors", [])
+            } - {""}
+            db_prof_ids = set(
+                Professors.objects.values_list("id", flat=True)
+            )
+            db_prof_emails = {
+                normalize_email(email)
+                for email in Professors.objects.filter(
+                    user__email__isnull=False
+                ).values_list("user__email", flat=True)
+            } - {""}
+            for sheet_name in ("Availability", "BusyBlocks"):
+                for row in parsed_data.get(sheet_name, []):
+                    ref = _professor_ref(row)
+                    if not ref:
+                        continue
+                    pid = parse_int(ref)
+                    if pid is not None:
+                        found = pid in workbook_prof_ids or pid in db_prof_ids
+                    else:
+                        email = normalize_email(ref)
+                        found = bool(email) and (
+                            email in workbook_prof_emails
+                            or email in db_prof_emails
+                        )
+                    if not found:
+                        result.valid = False
+                        result.errors.append(
+                            ImportError(
+                                sheet_name,
+                                row.get("_row_num", 0),
+                                "professor_id",
+                                f"Professor {ref} not found",
+                            )
+                        )
 
         curriculum_rows = parsed_data.get("Curriculum", [])
         if curriculum_rows:
@@ -1431,8 +1491,8 @@ class ImportProcessor:
             "Curriculum": ["program", "year_level", "semester", "subject_code"],
             "Assignments": ["professor_id", "subject_id", "section_id", "term_id"],
             "Meetings": ["assignment_id", "order", "mode", "duration_slots"],
-            "Availability": ["professor_id", "day", "start_time", "end_time", "is_preferred"],
-            "BusyBlocks": ["professor_id", "day", "start_time", "end_time"],
+            "Availability": ["professor_id", "professor_email", "day", "start_time", "end_time", "is_preferred"],
+            "BusyBlocks": ["professor_id", "professor_email", "day", "start_time", "end_time"],
         }
 
         result.preview_items = {}
@@ -2338,13 +2398,26 @@ class ImportProcessor:
                     else:
                         result.summary["updates"] += 1
 
-                # Availability
+                # Availability (professor_id may be a numeric id or an email;
+                # professor_email is the explicit alternative column).
                 for row in parsed_data.get("Availability", []):
+                    ref = _professor_ref(row)
+                    prof_id = parse_int(ref)
+                    if prof_id is None:
+                        prof_id = (
+                            Professors.objects.filter(
+                                user__email__iexact=normalize_email(ref)
+                            )
+                            .values_list("id", flat=True)
+                            .first()
+                        )
+                    if prof_id is None:
+                        raise ValueError(f"Professor '{ref}' not found")
                     obj, created = self._upsert(
                         manifest,
                         AvailabilityWindow,
                         {
-                            "prof_id": parse_int(row["professor_id"]),
+                            "prof_id": prof_id,
                             "day": parse_day(row["day"]),
                             "start_time": parse_time(row["start_time"]),
                             "end_time": parse_time(row["end_time"]),
@@ -2358,13 +2431,25 @@ class ImportProcessor:
                     else:
                         result.summary["updates"] += 1
 
-                # BusyBlocks
+                # BusyBlocks (same id-or-email professor reference rule).
                 for row in parsed_data.get("BusyBlocks", []):
+                    ref = _professor_ref(row)
+                    prof_id = parse_int(ref)
+                    if prof_id is None:
+                        prof_id = (
+                            Professors.objects.filter(
+                                user__email__iexact=normalize_email(ref)
+                            )
+                            .values_list("id", flat=True)
+                            .first()
+                        )
+                    if prof_id is None:
+                        raise ValueError(f"Professor '{ref}' not found")
                     obj, created = self._upsert(
                         manifest,
                         BusyBlock,
                         {
-                            "prof_id": parse_int(row["professor_id"]),
+                            "prof_id": prof_id,
                             "day": parse_day(row["day"]),
                             "start_time": parse_time(row["start_time"]),
                             "end_time": parse_time(row["end_time"]),

@@ -31,6 +31,9 @@ import {
   useCreateTerm,
   useActivateTerm,
   useDeleteTerm,
+  useSectionSubjects,
+  useCreateSectionSubject,
+  useDeleteSectionSubject,
 } from '../../hooks/Schedule.hooks';
 import { SlideOverDrawer } from '../../components/shared/SlideOverDrawer';
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog';
@@ -96,6 +99,7 @@ type Tab =
   | 'Rooms'
   | 'Subjects'
   | 'Sections'
+  | 'Curriculum'
   | 'Academic Terms';
 
 const TAB_SLUGS: Record<Tab, string> = {
@@ -104,8 +108,14 @@ const TAB_SLUGS: Record<Tab, string> = {
   Rooms: 'rooms',
   Subjects: 'subjects',
   Sections: 'sections',
+  Curriculum: 'curriculum',
   'Academic Terms': 'terms',
 };
+
+// "Curriculum" keeps its noun; the other tabs are pluralised.
+function tabNoun(tab: Tab): string {
+  return tab === 'Curriculum' ? 'Curriculum' : tab.slice(0, -1);
+}
 
 function tabFromSlug(value: string | null): Tab | null {
   const slug = (value ?? '').toLowerCase();
@@ -151,6 +161,7 @@ export default function RegistrarMasterDataPage() {
   const courses = useCourses({ includeInactive: true });
   const sections = useSections({ includeInactive: true });
   const terms = useTerms();
+  const sectionSubjects = useSectionSubjects();
 
   const createDepartment = useCreateDepartment();
   const updateDepartment = useUpdateDepartment();
@@ -170,6 +181,8 @@ export default function RegistrarMasterDataPage() {
   const createTerm = useCreateTerm();
   const activateTerm = useActivateTerm();
   const deleteTerm = useDeleteTerm();
+  const createCurriculum = useCreateSectionSubject();
+  const deleteCurriculum = useDeleteSectionSubject();
 
   // ---------- derived data ----------
   const profList: TeacherListItem[] = teachers.data ?? [];
@@ -178,6 +191,7 @@ export default function RegistrarMasterDataPage() {
   const sectionList: Section[] = sections.data ?? [];
   const deptList: Department[] = departments.data ?? [];
   const termList = terms.data ?? [];
+  const curriculumList = sectionSubjects.data ?? [];
 
   const rows = (
     tab === 'Departments'
@@ -208,9 +222,15 @@ export default function RegistrarMasterDataPage() {
               ? sectionList.filter((s) =>
                   (s.name || '').toLowerCase().includes(search.toLowerCase())
                 )
-              : termList.filter((t) =>
-                  (t.name || '').toLowerCase().includes(search.toLowerCase())
-                )
+              : tab === 'Curriculum'
+                ? curriculumList.filter((c) =>
+                    `${c.section_name} ${c.subject_code} ${c.subject_title}`
+                      .toLowerCase()
+                      .includes(search.toLowerCase())
+                  )
+                : termList.filter((t) =>
+                    (t.name || '').toLowerCase().includes(search.toLowerCase())
+                  )
   ) as unknown as Record<string, unknown>[];
 
   const deleteTargetFor = (row: Record<string, unknown>) => ({
@@ -225,7 +245,9 @@ export default function RegistrarMasterDataPage() {
             ? String(row.name ?? '')
             : tab === 'Subjects'
               ? String(row.code ?? '')
-              : String(row.name ?? ''),
+              : tab === 'Curriculum'
+                ? `${row.section_name} – ${row.subject_code}`
+                : String(row.name ?? ''),
   });
 
   const cardFields = (row: Record<string, unknown>): [string, string][] => {
@@ -275,6 +297,19 @@ export default function RegistrarMasterDataPage() {
               String(row.term ?? '—'),
           ],
           ['Status', row.is_active === false ? 'Inactive' : 'Active'],
+        ];
+      case 'Curriculum':
+        return [
+          ['Section', String(row.section_name ?? '—')],
+          [
+            'Subject',
+            `${row.subject_code ?? ''} — ${row.subject_title ?? ''}`,
+          ],
+          [
+            'Term',
+            termList.find((term) => term.id === Number(row.term))?.name ??
+              'All terms',
+          ],
         ];
       default:
         return [
@@ -437,6 +472,19 @@ export default function RegistrarMasterDataPage() {
           type: 'success',
           title: `Section ${drawer.mode === 'add' ? 'created' : 'updated'}.`,
         });
+      } else if (tab === 'Curriculum') {
+        await createCurriculum.mutateAsync({
+          section: Number(payload.section),
+          subject: Number(payload.subject),
+          term:
+            payload.term === '' || payload.term == null
+              ? null
+              : Number(payload.term),
+        });
+        toast.addToast({
+          type: 'success',
+          title: 'Curriculum entry created.',
+        });
       } else if (tab === 'Academic Terms') {
         await createTerm.mutateAsync({
           year: Number(payload.year),
@@ -471,6 +519,8 @@ export default function RegistrarMasterDataPage() {
         await deleteSubject.mutateAsync(deleteTarget.id);
       } else if (deleteTarget.tab === 'Sections') {
         await deleteSection.mutateAsync(deleteTarget.id);
+      } else if (deleteTarget.tab === 'Curriculum') {
+        await deleteCurriculum.mutateAsync(deleteTarget.id);
       } else if (deleteTarget.tab === 'Academic Terms') {
         await deleteTerm.mutateAsync(deleteTarget.id);
       }
@@ -605,7 +655,8 @@ export default function RegistrarMasterDataPage() {
             Master Data
           </h1>
           <p className='text-body-sm text-text-secondary mt-1'>
-            Manage departments, professors, rooms, subjects and sections.
+            Manage departments, professors, rooms, subjects, sections,
+            curriculum and academic terms.
           </p>
         </div>
         <div className='flex flex-wrap gap-2'>
@@ -615,6 +666,7 @@ export default function RegistrarMasterDataPage() {
             'Rooms',
             'Subjects',
             'Sections',
+            'Curriculum',
             'Academic Terms',
           ].map((t) => (
             <button
@@ -651,7 +703,7 @@ export default function RegistrarMasterDataPage() {
             className='flex h-11 w-full items-center justify-center gap-2 rounded-control bg-apple-green-600 px-4 text-body font-medium text-white transition hover:bg-apple-green-700 sm:w-auto'
           >
             <Plus size={16} />
-            Add {tab.slice(0, -1)}
+            Add {tabNoun(tab)}
           </button>
         </div>
 
@@ -708,6 +760,13 @@ export default function RegistrarMasterDataPage() {
                     <th className='px-4 py-3'>Active</th>
                   </>
                 )}
+                {tab === 'Curriculum' && (
+                  <>
+                    <th className='px-4 py-3'>Section</th>
+                    <th className='px-4 py-3'>Subject</th>
+                    <th className='px-4 py-3'>Term</th>
+                  </>
+                )}
                 {tab === 'Academic Terms' && (
                   <>
                     <th className='px-4 py-3'>Term</th>
@@ -725,7 +784,9 @@ export default function RegistrarMasterDataPage() {
               {rows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={tab === 'Departments' ? 5 : 7}
+                    colSpan={
+                      tab === 'Departments' || tab === 'Curriculum' ? 5 : 7
+                    }
                     className='px-3 py-8 text-center text-text-secondary'
                   >
                     No {tab.toLowerCase()} found.
@@ -904,6 +965,22 @@ export default function RegistrarMasterDataPage() {
                         </td>
                       </>
                     )}
+                    {tab === 'Curriculum' && (
+                      <>
+                        <td className='px-4 py-3 text-text-primary truncate'>
+                          {String(row.section_name ?? '')}
+                        </td>
+                        <td className='px-4 py-3 text-text-secondary truncate'>
+                          {String(row.subject_code ?? '')} —{' '}
+                          {String(row.subject_title ?? '')}
+                        </td>
+                        <td className='px-4 py-3 text-text-secondary'>
+                          {termList.find(
+                            (term) => term.id === Number(row.term)
+                          )?.name ?? 'All terms'}
+                        </td>
+                      </>
+                    )}
                     {tab === 'Academic Terms' && (
                       <>
                         <td className='px-4 py-3 text-text-primary truncate font-medium'>
@@ -988,6 +1065,7 @@ export default function RegistrarMasterDataPage() {
                           </>
                         ) : (
                           <>
+                        {tab !== 'Curriculum' && (
                         <button
                           type='button'
                           onClick={(e) => {
@@ -999,6 +1077,7 @@ export default function RegistrarMasterDataPage() {
                         >
                           <Edit2 size={16} />
                         </button>
+                        )}
                         <button
                           type='button'
                           onClick={(e) => {
@@ -1033,11 +1112,19 @@ export default function RegistrarMasterDataPage() {
                 className='rounded-card border border-border bg-surface p-4'
               >
                 <p className='break-words text-body font-semibold text-text-primary'>
-                  {String(row.name ?? row.full_name ?? row.code ?? '')}
+                  {String(
+                    row.name ?? row.full_name ?? row.code ?? row.section_name ?? ''
+                  )}
                 </p>
                 {tab === 'Subjects' && (
                   <p className='break-words text-body-sm text-text-tertiary'>
                     {String(row.title ?? '')}
+                  </p>
+                )}
+                {tab === 'Curriculum' && (
+                  <p className='break-words text-body-sm text-text-tertiary'>
+                    {String(row.subject_code ?? '')} —{' '}
+                    {String(row.subject_title ?? '')}
                   </p>
                 )}
 
@@ -1139,6 +1226,7 @@ export default function RegistrarMasterDataPage() {
                         </Button>
                       )}
                       <div className='flex gap-2'>
+                        {tab !== 'Curriculum' && (
                         <Button
                           type='button'
                           variant='secondary'
@@ -1149,6 +1237,7 @@ export default function RegistrarMasterDataPage() {
                         >
                           Edit
                         </Button>
+                        )}
                         <Button
                           type='button'
                           variant='danger'
@@ -1193,7 +1282,7 @@ export default function RegistrarMasterDataPage() {
         <div className='flex shrink-0 items-center justify-between border-b border-border px-6 py-4'>
           <div>
             <h2 className='text-sm font-medium text-text-primary'>
-              {drawer.mode === 'add' ? 'Add' : 'Edit'} {tab.slice(0, -1)}
+              {drawer.mode === 'add' ? 'Add' : 'Edit'} {tabNoun(tab)}
             </h2>
             <p className='text-xs text-text-tertiary'>
               Fill in the essential fields and save.
@@ -1623,6 +1712,75 @@ export default function RegistrarMasterDataPage() {
                 </div>
               </>
             )}
+            {tab === 'Curriculum' && (
+              <>
+                <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
+                  <div className='flex flex-col gap-1.5 sm:col-span-2'>
+                    <label className='text-xs font-medium text-text-secondary'>
+                      Section
+                    </label>
+                    <select
+                      name='section'
+                      required
+                      defaultValue=''
+                      className='h-9 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
+                    >
+                      <option value='' disabled>
+                        Select section
+                      </option>
+                      {sectionList
+                        .filter((section) => section.is_active !== false)
+                        .map((section) => (
+                          <option key={section.id} value={String(section.id)}>
+                            {section.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <div className='flex flex-col gap-1.5 sm:col-span-2'>
+                    <label className='text-xs font-medium text-text-secondary'>
+                      Subject
+                    </label>
+                    <select
+                      name='subject'
+                      required
+                      defaultValue=''
+                      className='h-9 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
+                    >
+                      <option value='' disabled>
+                        Select subject
+                      </option>
+                      {courseList
+                        .filter((course) => course.is_active !== false)
+                        .map((course) => (
+                          <option key={course.id} value={String(course.id)}>
+                            {course.code} — {course.title}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <div className='flex flex-col gap-1.5 sm:col-span-2'>
+                    <label className='text-xs font-medium text-text-secondary'>
+                      Term
+                    </label>
+                    <select
+                      name='term'
+                      defaultValue={String(
+                        termList.find((term) => term.is_active)?.id ?? ''
+                      )}
+                      className='h-9 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
+                    >
+                      <option value=''>All terms</option>
+                      {termList.map((term) => (
+                        <option key={term.id} value={String(term.id)}>
+                          {term.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </>
+            )}
             {tab === 'Academic Terms' && (
               <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
                 <div className='flex flex-col gap-1.5'>
@@ -1698,7 +1856,8 @@ export default function RegistrarMasterDataPage() {
                   updateProfessor.isPending ||
                   createDepartment.isPending ||
                   updateDepartment.isPending ||
-                  createTerm.isPending
+                  createTerm.isPending ||
+                  createCurriculum.isPending
                 }
                 className='flex-1 h-9 rounded-lg bg-apple-green-600 px-3 text-xs font-medium text-white transition hover:bg-apple-green-700 disabled:opacity-60'
               >
@@ -1712,7 +1871,8 @@ export default function RegistrarMasterDataPage() {
                 updateProfessor.isPending ||
                 createDepartment.isPending ||
                 updateDepartment.isPending ||
-                createTerm.isPending
+                createTerm.isPending ||
+                createCurriculum.isPending
                   ? 'Saving…'
                   : 'Save'}
               </button>

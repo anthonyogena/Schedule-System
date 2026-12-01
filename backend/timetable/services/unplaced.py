@@ -63,8 +63,14 @@ def describe_unplaced(scenario, meeting_ids):
                 else "No room with enough capacity is available."
             )
         elif not times:
+            has_windows = any(
+                window.prof_id == meeting.prof_id
+                for window in scenario.availability
+            )
             reason = (
-                "Outside the professor's availability or daily/consecutive "
+                "No availability windows were submitted for this professor."
+                if not has_windows
+                else "Outside the professor's availability or daily/consecutive "
                 "limits."
             )
         else:
