@@ -297,6 +297,9 @@ class ChangePasswordSerializer(serializers.Serializer):
     new_password = serializers.CharField(
         write_only=True, min_length=8, style={"input_type": "password"}
     )
+    confirm_password = serializers.CharField(
+        write_only=True, required=False, style={"input_type": "password"}
+    )
 
     def validate_old_password(self, value):
         user = self.context["request"].user
@@ -313,6 +316,11 @@ class ChangePasswordSerializer(serializers.Serializer):
         if attrs["old_password"] == attrs["new_password"]:
             raise serializers.ValidationError(
                 {"new_password": "New password must differ from the current password."}
+            )
+        confirm = attrs.get("confirm_password")
+        if confirm is not None and confirm != attrs["new_password"]:
+            raise serializers.ValidationError(
+                {"confirm_password": "Passwords do not match."}
             )
         return attrs
 

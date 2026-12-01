@@ -37,6 +37,7 @@ import { ConfirmDialog } from '../../components/shared/ConfirmDialog';
 import { Button, PasswordInput } from '../../components/ui';
 import { useToast } from '../../hooks/useToast';
 import { scheduleService } from '../../services/Schedule.service';
+import { apiErrorMessage } from '../../services/http';
 import type {
   Course,
   Department,
@@ -112,26 +113,6 @@ function tabFromSlug(value: string | null): Tab | null {
     (tab) => TAB_SLUGS[tab] === slug
   );
   return match ?? null;
-}
-
-// Turn DRF error responses ({"field": ["msg"]} or {"detail": "msg"}) into a
-// readable toast description instead of hiding them behind a generic message.
-function apiErrorMessage(error: unknown): string {
-  const raw = error instanceof Error ? error.message : '';
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const parts = Object.entries(parsed).map(([field, value]) =>
-        `${field === 'detail' ? '' : `${field}: `}${
-          Array.isArray(value) ? value.join(' ') : String(value)
-        }`
-      );
-      if (parts.length) return parts.join(' · ');
-    }
-  } catch {
-    // Not JSON — fall back to the raw message.
-  }
-  return raw;
 }
 
 export default function RegistrarMasterDataPage() {

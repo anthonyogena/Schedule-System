@@ -8,6 +8,7 @@ import { PasswordInput } from '../../components/ui';
 import type { User as AppUser } from '../../types/Types';
 import { useToast } from '../../hooks/useToast';
 import { accountService } from '../../services/Account.service';
+import { apiErrorMessage } from '../../services/http';
 import { dashboardPathFor } from '../../utils/dashboardRoute';
 
 const ROLE_LABELS: Record<string, string> = {
@@ -40,6 +41,22 @@ export default function AccountSettingsPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (newPassword.length < 8) {
+      toast.addToast({
+        type: 'error',
+        title: 'Password too short.',
+        description: 'Use at least 8 characters.',
+      });
+      return;
+    }
+    if (/^\d+$/.test(newPassword)) {
+      toast.addToast({
+        type: 'error',
+        title: 'Password too simple.',
+        description: 'Your password cannot be entirely numeric.',
+      });
+      return;
+    }
     if (newPassword !== confirmPassword) {
       toast.addToast({
         type: 'error',
@@ -51,7 +68,11 @@ export default function AccountSettingsPage() {
 
     setIsSubmitting(true);
     try {
-      const result = await accountService.changePassword(oldPassword, newPassword);
+      const result = await accountService.changePassword(
+        oldPassword,
+        newPassword,
+        confirmPassword
+      );
       toast.addToast({ type: 'success', title: result.detail });
       setOldPassword('');
       setNewPassword('');
@@ -60,7 +81,7 @@ export default function AccountSettingsPage() {
       toast.addToast({
         type: 'error',
         title: 'Could not update password.',
-        description: error instanceof Error ? error.message : undefined,
+        description: apiErrorMessage(error) || undefined,
       });
     } finally {
       setIsSubmitting(false);
@@ -157,6 +178,9 @@ export default function AccountSettingsPage() {
               onChange={(event) => setNewPassword(event.target.value)}
               className='h-10 text-body-sm'
             />
+            <span className='text-caption text-text-tertiary'>
+              At least 8 characters, not entirely numeric.
+            </span>
           </label>
           <label className='flex flex-col gap-1.5'>
             <span className='text-body-sm font-medium text-text-secondary'>

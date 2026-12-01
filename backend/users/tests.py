@@ -5,7 +5,7 @@ from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 from rest_framework import status
-from rest_framework.test import APITestCase
+from rest_framework.test import APIClient, APITestCase
 
 from catalog.models import Department, Section, Subject
 from timetable.models import (
@@ -920,6 +920,64 @@ class ChangePasswordTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password("newpass456"))
+
+    def test_rejects_mismatched_confirmation(self):
+        response = self.client.post(
+            self.url,
+            {
+                "old_password": "oldpass123",
+                "new_password": "newpass456",
+                "confirm_password": "different456",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("oldpass123"))
+
+    def test_login_with_new_password_succeeds(self):
+        response = self.client.post(
+            self.url,
+            {
+                "old_password": "oldpass123",
+                "new_password": "newpass456",
+                "confirm_password": "newpass456",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+        login = APIClient().post(
+            "/api/auth/jwt/login/",
+            {"email": self.user.email, "password": "newpass456"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, status.HTTP_200_OK, login.data)
+        self.assertIn("access", login.data)
+
+    def test_jwt_session_survives_password_change(self):
+        client = APIClient()
+        login = client.post(
+            "/api/auth/jwt/login/",
+            {"email": self.user.email, "password": "oldpass123"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, status.HTTP_200_OK, login.data)
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+
+        changed = client.post(
+            self.url,
+            {
+                "old_password": "oldpass123",
+                "new_password": "newpass789",
+                "confirm_password": "newpass789",
+            },
+            format="json",
+        )
+        self.assertEqual(changed.status_code, status.HTTP_200_OK, changed.data)
+
+        me = client.get("/api/auth/jwt/me/")
+        self.assertEqual(me.status_code, status.HTTP_200_OK, me.data)
 
     def test_rejects_wrong_old_password(self):
         response = self.client.post(

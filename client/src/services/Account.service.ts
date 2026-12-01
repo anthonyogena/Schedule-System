@@ -76,13 +76,18 @@ class AccountService {
     return response.json();
   }
 
-  async changePassword(oldPassword: string, newPassword: string) {
+  async changePassword(
+    oldPassword: string,
+    newPassword: string,
+    confirmPassword?: string
+  ) {
     return apiJson<{ detail: string }>(`${BASE_URL}/api/auth/change-password/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         old_password: oldPassword,
         new_password: newPassword,
+        confirm_password: confirmPassword,
       }),
     });
   }

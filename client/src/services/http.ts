@@ -143,6 +143,26 @@ export async function apiBlob(input: RequestInfo | URL, init?: RequestInit): Pro
   return response.blob();
 }
 
+// Turn DRF error responses ({"field": ["msg"]} or {"detail": "msg"}) into a
+// readable message instead of showing raw JSON in a toast.
+export function apiErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : '';
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const parts = Object.entries(parsed).map(([field, value]) =>
+        `${field === 'detail' ? '' : `${field}: `}${
+          Array.isArray(value) ? value.join(' ') : String(value)
+        }`
+      );
+      if (parts.length) return parts.join(' · ');
+    }
+  } catch {
+    // Not JSON — fall back to the raw message.
+  }
+  return raw;
+}
+
 // Follow DRF PageNumberPagination ({ count, next, previous, results }) until
 // `next` is null, concatenating every `results` page into one flat array.
 // Non-paginated responses (plain arrays) are returned as-is.
