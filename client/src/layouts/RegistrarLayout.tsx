@@ -3,6 +3,7 @@ import {
   Calendar,
   CalendarDays,
   Database,
+  History,
   LayoutDashboard,
   Users,
 } from 'lucide-react';
@@ -32,6 +33,11 @@ const navItems: AppNavItem[] = [
     icon: Calendar,
     label: 'Schedule Management',
     to: '/registrar/schedule-management',
+  },
+  {
+    icon: History,
+    label: 'Import Archive',
+    to: '/registrar/import-archive',
   },
   {
     icon: CalendarDays,

@@ -8,6 +8,7 @@
 //   the app already used).
 
 import { authStorage } from './authStorage';
+import { clearRecentImportBatch } from './recentImport';
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
 
@@ -104,6 +105,7 @@ export async function apiFetch(
     } else {
       // Refresh failed (expired/invalid refresh token) — clear session.
       authStorage.clearTokens();
+      clearRecentImportBatch();
       if (typeof window !== 'undefined' && window.location.pathname !== '/') {
         window.location.href = '/';
       }

@@ -526,6 +526,18 @@ export function useRollbackImportBatch() {
   });
 }
 
+export function useDeleteImportBatch() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (batchId: number) =>
+      scheduleService.deleteImportBatch(batchId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['import-batches'] });
+    },
+  });
+}
+
 export function useImportTemplate() {
   return useMutation({
     mutationFn: (format: 'xlsx' | 'csv') =>

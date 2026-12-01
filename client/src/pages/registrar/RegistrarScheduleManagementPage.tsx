@@ -62,6 +62,10 @@ import {
   TR,
 } from '../../components/ui';
 import { cn } from '../../lib/cn';
+import {
+  rememberImportBatch,
+  recentImportBatchId,
+} from '../../services/recentImport';
 import type {
   AutoAssignResult,
   GenerateSchedulePayload,
@@ -254,6 +258,11 @@ export default function RegistrarScheduleManagementPage() {
   const { data: importBatches, isLoading: batchesLoading } = useImportBatches({
     enabled: isRegistrar,
   });
+  // The inline card only shows the spreadsheet committed in this browser session.
+  const recentBatchId = me?.id ? recentImportBatchId(me.id) : null;
+  const recentBatches = (importBatches ?? []).filter(
+    (batch) => batch.id === recentBatchId
+  );
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
@@ -268,9 +277,10 @@ export default function RegistrarScheduleManagementPage() {
     message: string;
     termName?: string;
     autoAssignSummary?: AutoAssignResult | null;
+    curriculumSkipped?: { semester: number; noSections: number };
   } | null>(null);
   const [importTermId, setImportTermId] = useState<number | null>(null);
-  const [importAutoAssign, setImportAutoAssign] = useState(false);
+
   const activeImportTermId =
     (terms ?? []).find((term) => term.is_active)?.id ??
     (terms ?? [])[0]?.id ??
@@ -297,6 +307,7 @@ export default function RegistrarScheduleManagementPage() {
   const [selectedTermId, setSelectedTermId] = useState<number | null>(null);
 
   const [isGenerating, setIsGenerating] = useState(false);
+  const [generateAutoAssign, setGenerateAutoAssign] = useState(true);
   const [generateResult, setGenerateResult] =
     useState<GenerateScheduleResponse | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
@@ -471,7 +482,6 @@ export default function RegistrarScheduleManagementPage() {
         previewToken: previewResult?.preview_token ?? '',
         selectedKeys: Array.from(selectedImportKeys),
         termId: effectiveImportTermId,
-        autoAssign: importAutoAssign,
       },
       {
         onSuccess: (data) => {
@@ -488,7 +498,14 @@ export default function RegistrarScheduleManagementPage() {
                   } updated.`,
             termName: data.term_name,
             autoAssignSummary: data.auto_assign_summary,
+            curriculumSkipped: {
+              semester: data.summary.curriculum_skipped_semester ?? 0,
+              noSections: data.summary.curriculum_skipped_no_sections ?? 0,
+            },
           });
+          if (data.batch_id && me?.id) {
+            rememberImportBatch(me.id, data.batch_id);
+          }
           queryClient.invalidateQueries({ queryKey: ['import-batches'] });
           queryClient.invalidateQueries({ queryKey: ['all-assignments'] });
           queryClient.invalidateQueries({
@@ -557,6 +574,7 @@ export default function RegistrarScheduleManagementPage() {
 
     const payload: GenerateSchedulePayload = {
       algorithm,
+      auto_assign: generateAutoAssign,
       ...(timeLimitS !== null && timeLimitS > 0
         ? { time_limit_s: timeLimitS }
         : {}),
@@ -793,6 +811,22 @@ export default function RegistrarScheduleManagementPage() {
                 )}
               </p>
             )}
+            {importResult.curriculumSkipped &&
+              (importResult.curriculumSkipped.semester > 0 ||
+                importResult.curriculumSkipped.noSections > 0) && (
+                <p className='text-caption text-text-tertiary'>
+                  {importResult.curriculumSkipped.semester > 0 &&
+                    `${
+                      importResult.curriculumSkipped.semester
+                    } curriculum row${
+                      importResult.curriculumSkipped.semester === 1 ? '' : 's'
+                    } skipped (semester doesn't match this term). `}
+                  {importResult.curriculumSkipped.noSections > 0 &&
+                    `${importResult.curriculumSkipped.noSections} skipped (no matching section). `}
+                  No section-subject requirements were created, so auto-assign
+                  cannot schedule classes.
+                </p>
+              )}
           </div>
         </Alert>
       )}
@@ -891,23 +925,6 @@ export default function RegistrarScheduleManagementPage() {
               />
             </div>
           </div>
-
-          <label className='flex items-start gap-2 rounded-control border border-border bg-surface-secondary px-3 py-2.5'>
-            <input
-              type='checkbox'
-              checked={importAutoAssign}
-              onChange={(event) => setImportAutoAssign(event.target.checked)}
-              className='mt-0.5 h-4 w-4 rounded border-border text-apple-green-600'
-            />
-            <span>
-              <span className='block text-body-sm font-medium text-text-primary'>
-                Auto-assign teaching loads from imported preferences
-              </span>
-              <span className='block text-caption text-text-tertiary'>
-                Unchecked by default. Existing manual assignments are preserved.
-              </span>
-            </span>
-          </label>
 
           <div className='rounded-control border border-border bg-surface-secondary'>
             <button
@@ -1395,9 +1412,10 @@ export default function RegistrarScheduleManagementPage() {
       <Card>
         <CardHeader>
           <div>
-            <CardTitle>Import History &amp; Rollback</CardTitle>
+            <CardTitle>Recent Import</CardTitle>
             <CardDescription className='mt-1'>
-              Review committed spreadsheets and undo an import when needed.
+              The spreadsheet imported in this browser session. See Import
+              Archive for older imports.
             </CardDescription>
           </div>
         </CardHeader>
@@ -1436,12 +1454,12 @@ export default function RegistrarScheduleManagementPage() {
               />
               Loading import history…
             </div>
-          ) : !importBatches || importBatches.length === 0 ? (
+          ) : recentBatches.length === 0 ? (
             <EmptyState
               className='py-8'
               icon={History}
-              title='No imports committed yet'
-              description='Committed spreadsheets will appear here with summary counts and rollback controls.'
+              title='No import yet this session'
+              description='Commit a spreadsheet to see it here with rollback controls.'
             />
           ) : (
             <>
@@ -1458,7 +1476,7 @@ export default function RegistrarScheduleManagementPage() {
                   </TR>
                 </THead>
                 <TBody>
-                  {importBatches.map((batch) => {
+                  {recentBatches.map((batch) => {
                     const creates = batch.summary?.creates ?? 0;
                     const updates = batch.summary?.updates ?? 0;
                     const isRolledBack = batch.status === 'rolled_back';
@@ -1512,7 +1530,7 @@ export default function RegistrarScheduleManagementPage() {
             </div>
 
             <div className='flex flex-wrap gap-3 md:hidden'>
-              {importBatches.map((batch) => {
+              {recentBatches.map((batch) => {
                 const creates = batch.summary?.creates ?? 0;
                 const updates = batch.summary?.updates ?? 0;
                 const isRolledBack = batch.status === 'rolled_back';
@@ -1658,6 +1676,24 @@ export default function RegistrarScheduleManagementPage() {
             </div>
           </div>
 
+          <label className='flex items-start gap-2 rounded-control border border-border bg-surface-secondary px-3 py-2.5'>
+            <input
+              type='checkbox'
+              checked={generateAutoAssign}
+              onChange={(event) => setGenerateAutoAssign(event.target.checked)}
+              className='mt-0.5 h-4 w-4 rounded border-border text-apple-green-600'
+            />
+            <span>
+              <span className='block text-body-sm font-medium text-text-primary'>
+                Auto-assign teaching loads from imported preferences
+              </span>
+              <span className='block text-caption text-text-tertiary'>
+                Creates assignments from published preferences before
+                generation. Existing manual assignments are preserved.
+              </span>
+            </span>
+          </label>
+
           {generateError && <Alert tone='danger'>{generateError}</Alert>}
 
           {generateResult && (
@@ -1740,6 +1776,27 @@ export default function RegistrarScheduleManagementPage() {
                   </dd>
                 </div>
               </dl>
+
+              {generateResult.auto_assign &&
+                generateResult.auto_assign.requirements === 0 && (
+                  <Alert tone='warning' title='No schedule requirements found'>
+                    Auto-assign found no curriculum section-subject links for
+                    this term, so the engine had nothing to place. Import a
+                    Curriculum for this term&apos;s semester (or activate a
+                    term with the matching semester) and generate again.
+                  </Alert>
+                )}
+
+              {generateResult.auto_assign &&
+                (generateResult.auto_assign.requirements ?? 0) > 0 &&
+                generateResult.auto_assign.created === 0 && (
+                  <Alert tone='warning' title='No teaching loads auto-assigned'>
+                    {generateResult.auto_assign.requirements} requirements were
+                    found but none could be assigned (
+                    {generateResult.auto_assign.unmatched} unmatched). Check
+                    professor qualifications and availability.
+                  </Alert>
+                )}
 
               {generateResult.soft_score != null && (
                 <p className='text-body-sm text-text-secondary'>

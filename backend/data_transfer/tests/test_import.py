@@ -2349,3 +2349,40 @@ class CurriculumImportTests(ImportTestCase):
             "skip",
         )
         self.assertEqual(response.data["summary"]["skipped"], 1)
+
+
+class ImportBatchDeleteTests(APITestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.registrar = User.objects.create_user(
+            username="batchreg",
+            email="batchreg@example.com",
+            password="pass12345",
+            is_staff=True,
+        )
+        self.professor_user = User.objects.create_user(
+            username="batchprof",
+            email="batchprof@example.com",
+            password="pass12345",
+        )
+        self.batch = ImportBatch.objects.create(filename="old.xlsx")
+
+    def test_registrar_can_delete_batch_record(self):
+        self.client.force_authenticate(user=self.registrar)
+        response = self.client.delete(
+            f"/api/imports/batches/{self.batch.id}/"
+        )
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(
+            ImportBatch.objects.filter(pk=self.batch.pk).exists()
+        )
+
+    def test_non_registrar_cannot_delete_batch_record(self):
+        self.client.force_authenticate(user=self.professor_user)
+        response = self.client.delete(
+            f"/api/imports/batches/{self.batch.id}/"
+        )
+        self.assertIn(response.status_code, (401, 403))
+        self.assertTrue(
+            ImportBatch.objects.filter(pk=self.batch.pk).exists()
+        )

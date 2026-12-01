@@ -6,6 +6,7 @@ from .views import (
     ScheduleExportView,
     ImportPreviewView,
     ImportCommitView,
+    ImportBatchDeleteView,
     ImportBatchListView,
     ImportBatchRollbackView,
     TemplateView,
@@ -63,6 +64,11 @@ urlpatterns = [
         "imports/batches/<int:pk>/rollback/",
         ImportBatchRollbackView.as_view(),
         name="import-batch-rollback",
+    ),
+    path(
+        "imports/batches/<int:pk>/",
+        ImportBatchDeleteView.as_view(),
+        name="import-batch-delete",
     ),
     path(
         "imports/template/",

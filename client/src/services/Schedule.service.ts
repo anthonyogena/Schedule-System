@@ -422,7 +422,13 @@ class ScheduleService {
     }
   ): Promise<{
     committed: boolean;
-    summary: { creates: number; updates: number };
+    summary: {
+      creates: number;
+      updates: number;
+      skipped?: number;
+      curriculum_skipped_semester?: number;
+      curriculum_skipped_no_sections?: number;
+    };
     batch_id?: number;
     term_name?: string;
     auto_assign_summary?: AutoAssignResult | null;
@@ -430,7 +436,13 @@ class ScheduleService {
   }> {
     const data = await apiJson<{
       committed: boolean;
-      summary: { creates: number; updates: number };
+      summary: {
+      creates: number;
+      updates: number;
+      skipped?: number;
+      curriculum_skipped_semester?: number;
+      curriculum_skipped_no_sections?: number;
+    };
       batch_id?: number;
       term_name?: string;
       auto_assign_summary?: AutoAssignResult | null;
@@ -471,6 +483,15 @@ class ScheduleService {
       }
     );
     return data;
+  }
+
+  async deleteImportBatch(batchId: number) {
+    await apiFetch(`${BASE_URL}/api/imports/batches/${batchId}/`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    });
   }
 
   async generateSchedule(payload: GenerateSchedulePayload): Promise<GenerateScheduleResponse> {

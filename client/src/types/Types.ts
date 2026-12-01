@@ -409,6 +409,7 @@ export interface GenerateSchedulePayload {
   algorithm: 'greedy' | 'min_conflicts' | 'backtracking';
   time_limit_s?: number;
   term_id?: number;
+  auto_assign?: boolean;
 }
 
 export interface UnplacedMeeting {
@@ -458,6 +459,7 @@ export interface GenerateScheduleResponse {
   violations: string[];
   warnings?: string[];
   unplaced: UnplacedMeeting[];
+  auto_assign?: AutoAssignResult;
 }
 
 export interface ScheduledClass {

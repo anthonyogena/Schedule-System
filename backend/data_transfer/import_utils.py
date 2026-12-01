@@ -313,16 +313,22 @@ _SEMESTER_ALIASES = {
     "1": 1,
     "1st": 1,
     "first": 1,
+    "first sem": 1,
+    "1st sem": 1,
     "first semester": 1,
     "1st semester": 1,
     "2": 2,
     "2nd": 2,
     "second": 2,
+    "second sem": 2,
+    "2nd sem": 2,
     "second semester": 2,
     "2nd semester": 2,
     "3": 3,
     "3rd": 3,
     "third": 3,
+    "third sem": 3,
+    "3rd sem": 3,
     "summer": 3,
     "summer semester": 3,
 }
@@ -2020,6 +2026,10 @@ class ImportProcessor:
                             parse_semester(row.get("semester"))
                             != resolved_term.semester
                         ):
+                            result.summary["curriculum_skipped_semester"] = (
+                                result.summary.get("curriculum_skipped_semester", 0)
+                                + 1
+                            )
                             continue
                         code = str(row.get("subject_code") or "").strip()
                         subject = Subject.objects.filter(
@@ -2043,6 +2053,12 @@ class ImportProcessor:
                             # year-level backfill plus a re-import fills these.
                             result.summary["skipped"] = (
                                 result.summary.get("skipped", 0) + 1
+                            )
+                            result.summary["curriculum_skipped_no_sections"] = (
+                                result.summary.get(
+                                    "curriculum_skipped_no_sections", 0
+                                )
+                                + 1
                             )
                             continue
                         for section in sections:

@@ -23,6 +23,7 @@ import RegistrarTeacherList from './pages/registrar/RegistrarCreateSchedule';
 import RegistrarTeacherAssignment from './pages/registrar/RegistrarTeacherAssignment';
 import RegistrarTimetablePage from './pages/registrar/RegistrarTimetablePage';
 import RegistrarMasterDataPage from './pages/registrar/RegistrarMasterDataPage';
+import ImportArchivePage from './pages/registrar/ImportArchivePage';
 import EngineTestPage from './pages/registrar/EngineTestPage';
 import AccountSettingsPage from './pages/settings/AccountSettingsPage';
 import { RequireAuth } from './components/shared/RequireAuth';
@@ -151,6 +152,14 @@ const Router = createBrowserRouter([
         element: (
           <RequireAuth requiredRole='registrar'>
             <RegistrarScheduleManagementPage />
+          </RequireAuth>
+        ),
+      },
+      {
+        path: 'import-archive',
+        element: (
+          <RequireAuth requiredRole='registrar'>
+            <ImportArchivePage />
           </RequireAuth>
         ),
       },

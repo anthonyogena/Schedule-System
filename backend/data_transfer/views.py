@@ -297,6 +297,18 @@ class ImportBatchRollbackView(APIView):
         )
 
 
+class ImportBatchDeleteView(APIView):
+    """Remove an old import log record (imported data is left untouched)."""
+
+    permission_classes = [IsRegistrar]
+
+    @extend_schema(tags=["imports"])
+    def delete(self, request, pk):
+        batch = get_object_or_404(ImportBatch, pk=pk)
+        batch.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 class TemplateView(APIView):
     permission_classes = [IsRegistrar]
 
