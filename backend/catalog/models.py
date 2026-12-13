@@ -19,6 +19,13 @@ class Subject(models.Model):
 
     code = models.CharField(max_length=20, unique=True)
     title = models.CharField(max_length=200)
+    description = models.TextField(blank=True, default="")
+    prerequisites = models.ManyToManyField(
+        "self",
+        symmetrical=False,
+        blank=True,
+        related_name="required_for",
+    )
     units = models.PositiveSmallIntegerField(default=3)
     lec_hours = models.PositiveSmallIntegerField(default=0)
     lab_hours = models.PositiveSmallIntegerField(default=0)
@@ -116,6 +123,7 @@ class SectionSubject(models.Model):
         null=True,
         blank=True,
     )
+    is_active = models.BooleanField(default=True)
 
     class Meta:
         ordering = ["section_id", "subject__code"]
@@ -181,6 +189,7 @@ class Room(models.Model):
         choices=RoomType.choices,
         default=RoomType.GENERAL,
     )
+    is_active = models.BooleanField(default=True)
 
     def __str__(self):
         return f"{self.name} (cap {self.capacity})"

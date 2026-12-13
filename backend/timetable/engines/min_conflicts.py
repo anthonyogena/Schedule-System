@@ -1,17 +1,18 @@
 """Min-conflicts engine: local search over a fully-assigned schedule.
 
-Starts by placing every meeting (allowing collisions), then repeatedly moves a
-random conflicted meeting to the slot that minimizes remaining conflicts.
-Seeded for determinism in tests.
+Starts from a greedy schedule (allowing collisions only for the few meetings
+greedy strands), then repeatedly moves a random conflicted meeting to the slot
+that minimizes remaining conflicts. Seeded for determinism in tests.
 """
 
 import random
 import time
 from typing import Dict, Optional
 
-from .constraints import count_conflicts, hard_violations
+from .constraints import meeting_violation_count
+from .greedy import greedy
 from .scenario import Meeting, Placement, Scenario
-from .slots import legal_rooms, legal_time_slots, minutes, overlaps
+from .slots import legal_rooms, legal_time_slots
 
 
 def _is_async(meeting: Meeting) -> bool:
@@ -27,23 +28,26 @@ def _combined_conflicts(
     start: int,
     room_id: Optional[int],
 ) -> int:
-    candidate = dict(remaining)
-    candidate[meeting.meeting_id] = Placement(
-        meeting_id=meeting.meeting_id, day=day, start=start, room_id=room_id
-    )
-    return count_conflicts(
+    # Single-meeting scoring keeps this O(n) instead of validating the whole
+    # schedule (O(n^2)) for every slot x room candidate.
+    return meeting_violation_count(
         scenario, remaining, meeting, day, start, room_id
-    ) + len(hard_violations(scenario, candidate))
+    )
 
 
 def _initial_assignment(
     scenario: Scenario, rng: random.Random, deadline: float
 ) -> Dict[int, Placement]:
-    placed: Dict[int, Placement] = {}
+    """Seed local search with greedy's schedule, scattering the leftovers."""
+    placed = greedy(
+        scenario, time_limit_s=max(0.1, deadline - time.monotonic())
+    )
     for meeting in scenario.meetings:
+        if meeting.meeting_id in placed:
+            continue
         if time.monotonic() >= deadline:
             break
-        slots = legal_time_slots(scenario, meeting, {})
+        slots = legal_time_slots(scenario, meeting, scenario.fixed_placements)
         if not slots:
             continue
         day, start = rng.choice(slots)
@@ -63,6 +67,8 @@ def _conflicted_meetings(scenario: Scenario, placed: Dict[int, Placement]) -> li
     meeting_map = scenario.meeting_map()
     conflicted = set()
     for meeting_id in placed:
+        if meeting_id in scenario.fixed_placements:
+            continue
         meeting = meeting_map[meeting_id]
         placement = placed[meeting_id]
         remaining = {k: v for k, v in placed.items() if k != meeting_id}
@@ -76,39 +82,6 @@ def _conflicted_meetings(scenario: Scenario, placed: Dict[int, Placement]) -> li
         ) > 0:
             conflicted.add(meeting_id)
     return list(conflicted)
-
-
-def _violates_non_overlap(
-    scenario: Scenario,
-    kept: Dict[int, Placement],
-    meeting: Meeting,
-    placement: Placement,
-) -> bool:
-    """True when this placement would double-book a prof, section, or room."""
-    duration = minutes(scenario, meeting.duration_slots)
-    meeting_map = scenario.meeting_map()
-    for other_id, other in kept.items():
-        if other.day != placement.day:
-            continue
-        other_meeting = meeting_map[other_id]
-        other_duration = minutes(scenario, other_meeting.duration_slots)
-        if not overlaps(
-            placement.start,
-            placement.start + duration,
-            other.start,
-            other.start + other_duration,
-        ):
-            continue
-        if (
-            other_meeting.prof_id == meeting.prof_id
-            or other_meeting.section_id == meeting.section_id
-            or (
-                placement.room_id is not None
-                and placement.room_id == other.room_id
-            )
-        ):
-            return True
-    return False
 
 
 def min_conflicts(
@@ -167,12 +140,18 @@ def min_conflicts(
                 meeting_id=meeting_id, day=day, start=start, room_id=room_id
             )
 
-    # Guarantee hard non-overlap: a meeting that cannot avoid a prof/section/
-    # room clash stays unplaced instead of being written as a double booking.
-    kept: Dict[int, Placement] = {}
+    # Guarantee hard constraints: a meeting that cannot avoid a prof/section/
+    # room clash, consecutive-hour breach or daily-cap breach stays unplaced
+    # instead of being written with violations.
+    kept: Dict[int, Placement] = dict(scenario.fixed_placements)
     for meeting_id in sorted(placed):
+        if meeting_id in scenario.fixed_placements:
+            continue
         meeting = meeting_map[meeting_id]
         placement = placed[meeting_id]
-        if not _violates_non_overlap(scenario, kept, meeting, placement):
-            kept[meeting_id] = placement
+        if meeting_violation_count(
+            scenario, kept, meeting, placement.day, placement.start, placement.room_id
+        ):
+            continue
+        kept[meeting_id] = placement
     return kept

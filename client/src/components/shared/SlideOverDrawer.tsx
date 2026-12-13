@@ -25,7 +25,7 @@ export function SlideOverDrawer({
   return (
     <div className='fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4' onClick={onClose}>
       <div
-        className='fixed inset-y-0 right-0 z-50 w-full max-w-md bg-surface border-l border-border shadow-2xl flex flex-col'
+        className='flex w-full max-w-lg max-h-[90vh] flex-col overflow-hidden rounded-panel border border-border bg-surface shadow-overlay'
         onClick={(e) => e.stopPropagation()}
       >
         {children}

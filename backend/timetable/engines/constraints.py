@@ -1,7 +1,7 @@
 """Hard-constraint validation shared by all engines."""
 
 from collections import defaultdict
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from .scenario import Meeting, Placement, Scenario, minutes_to_clock
 from .slots import (
@@ -10,6 +10,7 @@ from .slots import (
     _windows_by_prof_day,
     covered_by,
     department_ok,
+    is_async_meeting,
     minutes,
     overlaps,
     room_type_ok,
@@ -27,17 +28,19 @@ def _consecutive_hours_violation(
     day = placement.day
     day_start, day_end = scenario.day_ranges[day]
     meeting = meeting_map[placement.meeting_id]
+    if is_async_meeting(meeting):
+        return None
     prof_id = meeting.prof_id
     max_consecutive = scenario.max_consecutive(prof_id)
 
     # Collect all start positions for this professor on this day
     prof_placements: List[Tuple[int, int]] = []  # (start, duration_slots)
     for other_id, other_placement in valid_placed.items():
-        if meeting_map[other_id].prof_id != prof_id:
+        other_meeting = meeting_map[other_id]
+        if other_meeting.prof_id != prof_id or is_async_meeting(other_meeting):
             continue
         if other_placement.day != day:
             continue
-        other_meeting = meeting_map[other_id]
         prof_placements.append((other_placement.start, other_meeting.duration_slots))
 
     # Sort by start time
@@ -101,13 +104,19 @@ def hard_violations(scenario: Scenario, placed: Dict[int, Placement]) -> List[st
     for placement in valid_placed.values():
         by_day[placement.day].append(placement)
 
+    fixed_ids = set(scenario.fixed_placements.keys())
+
     for day, placements in by_day.items():
         for i in range(len(placements)):
             for j in range(i + 1, len(placements)):
                 a = placements[i]
                 b = placements[j]
+                if a.meeting_id in fixed_ids and b.meeting_id in fixed_ids:
+                    continue
                 meeting_a = meeting_map[a.meeting_id]
                 meeting_b = meeting_map[b.meeting_id]
+                if is_async_meeting(meeting_a) or is_async_meeting(meeting_b):
+                    continue
                 duration_a = minutes(scenario, meeting_a.duration_slots)
                 duration_b = minutes(scenario, meeting_b.duration_slots)
                 if not overlaps(
@@ -123,12 +132,7 @@ def hard_violations(scenario: Scenario, placed: Dict[int, Placement]) -> List[st
                     violations.append(
                         f"section {meeting_a.section_name} double-booked on {_day(day)}"
                     )
-                # Skip room conflict check for async meetings (no room assigned)
-                mode_a = (meeting_a.mode or "").casefold()
-                mode_b = (meeting_b.mode or "").casefold()
-                is_async_a = mode_a in ("async", "asynchronous")
-                is_async_b = mode_b in ("async", "asynchronous")
-                if not is_async_a and not is_async_b and a.room_id == b.room_id:
+                if a.room_id == b.room_id:
                     violations.append(f"room {a.room_id} double-booked on {_day(day)}")
 
     windows = _windows_by_prof_day(scenario)
@@ -140,6 +144,8 @@ def hard_violations(scenario: Scenario, placed: Dict[int, Placement]) -> List[st
     }
 
     for placement in valid_placed.values():
+        if placement.meeting_id in fixed_ids:
+            continue
         meeting = meeting_map[placement.meeting_id]
         duration = minutes(scenario, meeting.duration_slots)
 
@@ -234,6 +240,8 @@ def soft_violations(scenario: Scenario, placed: Dict[int, Placement]) -> List[st
     warnings: List[str] = []
     
     for placement in placed.values():
+        if placement.meeting_id in scenario.fixed_placements:
+            continue
         meeting = meeting_map[placement.meeting_id]
         room = room_map.get(placement.room_id)
         if room and room_type_fallback(meeting, room):
@@ -251,9 +259,11 @@ def count_conflicts(
     meeting: Meeting,
     day: int,
     start: int,
-    room_id: int,
+    room_id: Optional[int],
 ) -> int:
     """Count how many already-placed meetings this candidate collides with."""
+    if is_async_meeting(meeting):
+        return 0
     meeting_map = scenario.meeting_map()
     duration = minutes(scenario, meeting.duration_slots)
     conflicts = 0
@@ -263,6 +273,8 @@ def count_conflicts(
         if placement.day != day:
             continue
         other = meeting_map[placement.meeting_id]
+        if is_async_meeting(other):
+            continue
         other_duration = minutes(scenario, other.duration_slots)
         if not overlaps(
             start, start + duration, placement.start, placement.start + other_duration
@@ -275,6 +287,78 @@ def count_conflicts(
         ):
             conflicts += 1
     return conflicts
+
+
+def meeting_violation_count(
+    scenario: Scenario,
+    placed: Dict[int, Placement],
+    meeting: Meeting,
+    day: int,
+    start: int,
+    room_id: Optional[int] = None,
+) -> int:
+    """Count hard-rule breaches caused by placing one meeting at (day, start).
+
+    O(len(placed)): only the candidate meeting is evaluated, so local-search
+    engines can score thousands of candidates per second. ``hard_violations``
+    stays the authoritative whole-schedule validator.
+    """
+    if day not in scenario.day_ranges:
+        return 1
+
+    meeting_map = scenario.meeting_map()
+    duration = minutes(scenario, meeting.duration_slots)
+    violations = 0
+    daily_minutes = 0
+    occupied: set[int] = set()
+    day_start = scenario.day_ranges[day][0]
+    candidate_is_async = is_async_meeting(meeting)
+
+    for meeting_id, placement in placed.items():
+        if meeting_id == meeting.meeting_id:
+            continue
+        if placement.day != day:
+            continue
+        other = meeting_map[meeting_id]
+        other_duration = minutes(scenario, other.duration_slots)
+        other_is_async = is_async_meeting(other)
+        if (
+            not candidate_is_async
+            and not other_is_async
+            and overlaps(
+                start, start + duration, placement.start, placement.start + other_duration
+            )
+            and (
+                other.prof_id == meeting.prof_id
+                or other.section_id == meeting.section_id
+                or (room_id is not None and placement.room_id == room_id)
+            )
+        ):
+            violations += 1
+        if other.prof_id == meeting.prof_id:
+            daily_minutes += other_duration
+            if not other_is_async:
+                first = (placement.start - day_start) // scenario.slot_minutes
+                occupied.update(range(first, first + other.duration_slots))
+
+    if daily_minutes + duration > scenario.max_daily_hours(meeting.prof_id) * 60:
+        violations += 1
+
+    if not candidate_is_async:
+        first = (start - day_start) // scenario.slot_minutes
+        occupied.update(range(first, first + meeting.duration_slots))
+        run_start = first
+        while run_start - 1 in occupied:
+            run_start -= 1
+        run_end = first
+        while run_end in occupied:
+            run_end += 1
+        if (run_end - run_start) * scenario.slot_minutes > (
+            scenario.max_consecutive(meeting.prof_id) * 60
+        ):
+            violations += 1
+
+    return violations
 
 
 def _label(meeting_map: Dict[int, Meeting], meeting_id: int) -> str:

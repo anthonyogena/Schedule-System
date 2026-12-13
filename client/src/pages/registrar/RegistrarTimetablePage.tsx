@@ -3,8 +3,11 @@
 import { useId, useState } from 'react';
 import { useIsMutating } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   CalendarDays,
   Download,
+  LayoutGrid,
+  List,
   Pencil,
   RefreshCw,
   Sparkles,
@@ -13,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   useSchedules,
+  useScheduleRuns,
   useTeachers,
   useCourses,
   useSections,
@@ -55,8 +59,16 @@ import type {
   TeacherListItem,
   Course,
   Section,
+  UnplacedMeeting,
 } from '../../types/Types';
+import { ResolveUnplacedModal } from '../../components/registrar/ResolveUnplacedModal';
 import { DAY_LABELS } from '../../types/Types';
+import {
+  assignOverlapLanes,
+  formatHour,
+  placementFor,
+  timetableRange,
+} from '../../utils/timetableLayout';
 
 const cleanTeacherName = (name: string) => name.replace(/^demo_/, '');
 
@@ -107,18 +119,81 @@ const CONFLICT_LABELS: Record<string, string> = {
   daily_hours_violations: 'Daily hours',
 };
 
-const conflictClassIds = (details: ConflictDetails | undefined) => {
-  const ids = new Set<number>();
-  Object.values(details ?? {}).forEach((entries) =>
-    entries.forEach((entry) => {
-      if (entry.class_id) ids.add(entry.class_id);
-      entry.classes?.forEach((item) => {
-        if (item.id) ids.add(item.id);
-      });
-    })
-  );
-  return ids;
+const HARD_CONFLICT_KEYS = new Set([
+  'room_conflicts',
+  'professor_conflicts',
+  'section_conflicts',
+]);
+
+type ConflictReason = {
+  key: string;
+  label: string;
+  isHard: boolean;
 };
+
+type ClassConflictMeta = {
+  reasons: ConflictReason[];
+  hasHardConflict: boolean;
+};
+
+const conflictReasonsByClassId = (details: ConflictDetails | undefined) => {
+  const map = new Map<number, ClassConflictMeta>();
+  const add = (id: number | undefined, key: string, label: string, isHard: boolean) => {
+    if (!id) return;
+    const existing = map.get(id) ?? { reasons: [], hasHardConflict: false };
+    if (!existing.reasons.some((item) => item.key === key)) {
+      existing.reasons.push({ key, label, isHard });
+    }
+    if (isHard) existing.hasHardConflict = true;
+    map.set(id, existing);
+  };
+  Object.entries(details ?? {}).forEach(([key, entries]) => {
+    const label = CONFLICT_LABELS[key] ?? key;
+    const isHard = HARD_CONFLICT_KEYS.has(key);
+    entries.forEach((entry) => {
+      add(entry.class_id, key, label, isHard);
+      entry.classes?.forEach((item) => add(item.id, key, label, isHard));
+    });
+  });
+  return map;
+};
+
+const IGNORED_SOFT_STORAGE_PREFIX = 'registrar-ignored-soft-conflicts:';
+
+function readIgnoredSoftIds(runId: number | null): number[] {
+  if (runId === null || typeof window === 'undefined') return [];
+  try {
+    const raw = window.sessionStorage.getItem(`${IGNORED_SOFT_STORAGE_PREFIX}${runId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is number => typeof item === 'number')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeIgnoredSoftIds(runId: number | null, ids: number[]) {
+  if (runId === null || typeof window === 'undefined') return;
+  try {
+    if (ids.length === 0) {
+      window.sessionStorage.removeItem(`${IGNORED_SOFT_STORAGE_PREFIX}${runId}`);
+    } else {
+      window.sessionStorage.setItem(
+        `${IGNORED_SOFT_STORAGE_PREFIX}${runId}`,
+        JSON.stringify(ids)
+      );
+    }
+  } catch {
+    // Ignore sessionStorage errors in private browsing or restricted frames.
+  }
+}
+
+const programForSchedule = (schedule: Schedule) =>
+  (schedule.section_program ?? '').trim().toUpperCase() ||
+  schedule.section_name.trim().match(/^[A-Za-z]+/)?.[0]?.toUpperCase() ||
+  '';
 
 const formatTime = (value: string | null) =>
   value ? value.replace(/:00$/, '').slice(0, 5) : '—';
@@ -164,19 +239,38 @@ export default function RegistrarTimetablePage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [dayFilter, setDayFilter] = useState<DayFilter>('all');
-  const [departmentFilter, setDepartmentFilter] = useState<number | null>(null);
+  const [departmentFilter, setDepartmentFilter] = useState<
+    number | 'all' | null
+  >(null);
+  const [programFilter, setProgramFilter] = useState<string>('');
+  const [sectionFilter, setSectionFilter] = useState<number | null>(null);
+  const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
+  const [resolvingMeeting, setResolvingMeeting] =
+    useState<UnplacedMeeting | null>(null);
+  const [showOnlyConflicts, setShowOnlyConflicts] = useState(false);
+  const [dismissedConflictSignature, setDismissedConflictSignature] = useState<
+    string | null
+  >(null);
+  const [ignoredOverrides, setIgnoredOverrides] = useState<
+    Record<number, number[]>
+  >({});
 
   const { data: departmentsData } = useDepartments();
   const departments = departmentsData ?? [];
+  const effectiveDepartmentId =
+    departmentFilter === 'all'
+      ? null
+      : (departmentFilter ?? departments[0]?.id ?? null);
   const generationInFlight =
     useIsMutating({ mutationKey: ['generate-schedule'] }) > 0;
   const { data: schedules, isLoading } = useSchedules({
-    departmentId: departmentFilter,
+    departmentId: effectiveDepartmentId,
     poll: generationInFlight,
   });
   const { data: campusSchedules } = useSchedules({
     poll: generationInFlight,
   });
+  const { data: scheduleRuns } = useScheduleRuns({ poll: generationInFlight });
 
   const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -188,18 +282,83 @@ export default function RegistrarTimetablePage() {
   const scheduleList = schedules ?? [];
   const campusScheduleList = campusSchedules ?? [];
   const totalClasses = campusScheduleList.length;
-  const runId = scheduleList[0]?.run ?? null;
+  const runId = scheduleList[0]?.run ?? campusScheduleList[0]?.run ?? null;
+  const activeRun =
+    scheduleRuns?.find((run) => run.id === runId) ?? scheduleRuns?.[0] ?? null;
+  const unplacedMeetings = activeRun?.unplaced ?? [];
+  const programOptions = Array.from(
+    new Set(scheduleList.map(programForSchedule).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
+  const sectionOptions = Array.from(
+    new Map(
+      scheduleList
+        .filter((schedule) => !programFilter || programForSchedule(schedule) === programFilter)
+        .map((schedule) => [schedule.section_id, schedule.section_name])
+    ).entries()
+  ).sort((a, b) => a[1].localeCompare(b[1]));
 
   const { data: conflictDetails } = useRunConflicts(runId);
   const conflicts = conflictDetails as ConflictDetails | undefined;
-  const conflictingClassIds = conflictClassIds(conflicts);
+  const conflictMetaMap = conflictReasonsByClassId(conflicts);
   const conflictTotal = Object.values(conflicts ?? {}).reduce(
     (total, entries) => total + entries.length,
     0
   );
+  const conflictSignature = `${runId ?? 'none'}:${conflictTotal}:${JSON.stringify(
+    conflicts ?? {}
+  )}`;
+  const ignoredSoftIds =
+    runId !== null
+      ? (ignoredOverrides[runId] ?? readIgnoredSoftIds(runId))
+      : [];
+  const ignoredSoftSet = new Set(ignoredSoftIds);
+  const isClassIgnoredSoft = (classId: number) => {
+    const meta = conflictMetaMap.get(classId);
+    return Boolean(meta && !meta.hasHardConflict && ignoredSoftSet.has(classId));
+  };
+  const activeConflictClassIds = new Set(
+    Array.from(conflictMetaMap.keys()).filter((id) => !isClassIgnoredSoft(id))
+  );
+  const conflictSchedules = campusScheduleList
+    .filter((schedule) => conflictMetaMap.has(schedule.id))
+    .sort(
+      (a, b) => a.day - b.day || a.start_time.localeCompare(b.start_time)
+    );
+  const visibleConflictSchedules = conflictSchedules.filter(
+    (schedule) => !isClassIgnoredSoft(schedule.id)
+  );
+  const ignoredSoftCount =
+    conflictSchedules.length - visibleConflictSchedules.length;
+
+  const handleIgnoreSoftConflict = (classId: number) => {
+    if (runId === null || isClassIgnoredSoft(classId)) return;
+    const meta = conflictMetaMap.get(classId);
+    if (!meta || meta.hasHardConflict) return;
+    const nextIds = Array.from(new Set([...ignoredSoftIds, classId]));
+    writeIgnoredSoftIds(runId, nextIds);
+    setIgnoredOverrides((prev) => ({ ...prev, [runId]: nextIds }));
+    if (showOnlyConflicts && visibleConflictSchedules.length <= 1) {
+      setShowOnlyConflicts(false);
+    }
+  };
+
+  const handleRestoreIgnoredSoftConflicts = () => {
+    if (runId === null) return;
+    writeIgnoredSoftIds(runId, []);
+    setIgnoredOverrides((prev) => ({ ...prev, [runId]: [] }));
+  };
 
   const normalizedSearch = search.trim().toLowerCase();
   const searchedSchedules = scheduleList.filter((schedule) => {
+    if (showOnlyConflicts && !activeConflictClassIds.has(schedule.id)) {
+      return false;
+    }
+    if (programFilter && programForSchedule(schedule) !== programFilter) {
+      return false;
+    }
+    if (sectionFilter !== null && schedule.section_id !== sectionFilter) {
+      return false;
+    }
     if (!normalizedSearch) return true;
     const cleaned = cleanTeacherName(schedule.prof_name).toLowerCase();
     return (
@@ -259,9 +418,9 @@ export default function RegistrarTimetablePage() {
   const handleSaveEdit = () => {
     if (editingClassId === null) return;
 
-    const current = scheduleList.find(
-      (schedule) => schedule.id === editingClassId
-    );
+    const current =
+      campusScheduleList.find((schedule) => schedule.id === editingClassId) ??
+      scheduleList.find((schedule) => schedule.id === editingClassId);
     if (!current) return;
 
     const updateData: {
@@ -348,8 +507,14 @@ export default function RegistrarTimetablePage() {
     });
   };
 
+  const selectedDepartment =
+    departments.find((department) => department.id === effectiveDepartmentId) ??
+    null;
+
   const handleExport = async (format: string) => {
-    if (!runId) {
+    const exportRunId =
+      runId ?? campusScheduleList[0]?.run ?? activeRun?.id ?? null;
+    if (!exportRunId) {
       setActionError('No schedule data available to export.');
       setExportOpen(false);
       return;
@@ -359,11 +524,23 @@ export default function RegistrarTimetablePage() {
     setExporting(true);
 
     try {
-      const blob = await exportScheduleMutation.mutateAsync({ runId, format });
+      const blob = await exportScheduleMutation.mutateAsync({
+        runId: exportRunId,
+        format,
+        departmentId: effectiveDepartmentId,
+      });
+      const deptSlug = selectedDepartment
+        ? selectedDepartment.name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '')
+        : '';
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = `timetable.${format}`;
+      anchor.download = deptSlug
+        ? `timetable-${deptSlug}.${format}`
+        : `timetable.${format}`;
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
@@ -381,18 +558,42 @@ export default function RegistrarTimetablePage() {
   const clearFilters = () => {
     setSearch('');
     setDayFilter('all');
-    setDepartmentFilter(null);
+    setDepartmentFilter('all');
+    setProgramFilter('');
+    setSectionFilter(null);
+    setViewMode('list');
+    setShowOnlyConflicts(false);
   };
+
+  const toggleOnlyConflicts = () => {
+    if (!showOnlyConflicts) {
+      setSearch('');
+      setDayFilter('all');
+      setDepartmentFilter('all');
+      setProgramFilter('');
+      setSectionFilter(null);
+      setViewMode('list');
+    }
+    setShowOnlyConflicts(!showOnlyConflicts);
+  };
+
+  const gridLanes = assignOverlapLanes(filteredSchedules);
+  const { startHour: gridStartHour, endHour: gridEndHour } =
+    timetableRange(filteredSchedules);
+  const gridHours = Array.from(
+    { length: gridEndHour - gridStartHour + 1 },
+    (_, index) => gridStartHour + index
+  );
 
   if (isLoading) {
     return (
       <section className='w-full space-y-6'>
         <PageHeader
           eyebrow='Registrar'
-          title='Timetable'
-          description='Review and adjust the generated class timetable.'
+          title='Schedules'
+          description='Review and adjust generated class schedules by department.'
         />
-        <LoadingState label='Loading timetable…' />
+        <LoadingState label='Loading schedules…' />
       </section>
     );
   }
@@ -401,10 +602,12 @@ export default function RegistrarTimetablePage() {
     <section className='w-full space-y-6'>
       <PageHeader
         eyebrow='Registrar'
-        title='Timetable'
-        description={`${totalClasses} scheduled class${
-          totalClasses === 1 ? '' : 's'
-        } in the active run.`}
+        title='Schedules'
+        description={
+          selectedDepartment
+            ? `${selectedDepartment.name} · ${filteredSchedules.length} visible (${totalClasses} total in run)`
+            : `${totalClasses} scheduled class${totalClasses === 1 ? '' : 'es'} in the active run.`
+        }
         actions={
           <>
             <Button
@@ -412,7 +615,7 @@ export default function RegistrarTimetablePage() {
               icon={<Trash2 size={16} aria-hidden='true' />}
               onClick={() => setClearConfirmOpen(true)}
               disabled={totalClasses === 0}
-              className='max-sm:h-9 max-sm:px-3 max-sm:text-body-sm'
+              className='hidden md:inline-flex'
             >
               Clear all
             </Button>
@@ -455,21 +658,188 @@ export default function RegistrarTimetablePage() {
         </Alert>
       )}
 
-      {conflictTotal > 0 && (
-        <Alert tone='danger' title='Timetable conflicts'>
+      {conflictTotal > 0 &&
+        dismissedConflictSignature !== conflictSignature &&
+        (visibleConflictSchedules.length === 0 && ignoredSoftCount > 0 ? (
+          <Card className='flex flex-wrap items-center justify-between gap-2 border-border bg-surface-secondary px-4 py-2.5'>
+            <p className='text-body-sm text-text-secondary'>
+              {ignoredSoftCount} soft schedule warning
+              {ignoredSoftCount === 1 ? '' : 's'} ignored for this run.
+            </p>
+            <Button
+              size='sm'
+              variant='secondary'
+              onClick={handleRestoreIgnoredSoftConflicts}
+            >
+              Restore ignored ({ignoredSoftCount})
+            </Button>
+          </Card>
+        ) : (
+          <Card className='border-danger/40 bg-danger-soft/20 p-4'>
+            <div className='flex flex-wrap items-start justify-between gap-2'>
+              <div className='flex min-w-0 flex-wrap items-center gap-2'>
+                <AlertTriangle
+                  size={17}
+                  className='shrink-0 text-danger'
+                  aria-hidden='true'
+                />
+                <h2 className='text-body font-semibold text-text-primary'>
+                  Schedule conflicts
+                </h2>
+                <Badge tone='danger' size='sm'>
+                  {visibleConflictSchedules.length}
+                </Badge>
+                <div className='flex flex-wrap gap-1.5'>
+                  {Object.entries(conflicts ?? {})
+                    .filter(([, entries]) => entries.length > 0)
+                    .map(([key, entries]) => (
+                      <Badge key={key} tone='neutral' size='sm'>
+                        {CONFLICT_LABELS[key] ?? key}: {entries.length}
+                      </Badge>
+                    ))}
+                </div>
+              </div>
+              <div className='flex shrink-0 flex-wrap items-center gap-1.5'>
+                {ignoredSoftCount > 0 && (
+                  <Button
+                    size='sm'
+                    variant='ghost'
+                    onClick={handleRestoreIgnoredSoftConflicts}
+                  >
+                    Restore ignored ({ignoredSoftCount})
+                  </Button>
+                )}
+                <Button
+                  size='sm'
+                  variant='secondary'
+                  aria-pressed={showOnlyConflicts}
+                  onClick={toggleOnlyConflicts}
+                >
+                  {showOnlyConflicts ? 'Show all classes' : 'Show only conflicts'}
+                </Button>
+                <IconButton
+                  label='Dismiss conflicts'
+                  size='sm'
+                  onClick={() =>
+                    setDismissedConflictSignature(conflictSignature)
+                  }
+                >
+                  <X size={16} aria-hidden='true' />
+                </IconButton>
+              </div>
+            </div>
+
+            {visibleConflictSchedules.length > 0 && (
+              <ul className='mt-3 max-h-56 divide-y divide-border-light overflow-y-auto rounded-control border border-border-light bg-surface'>
+                {visibleConflictSchedules.map((schedule) => {
+                  const subject = splitSubject(schedule.subject_label);
+                  const meta = conflictMetaMap.get(schedule.id);
+                  const reasons = meta?.reasons ?? [];
+                  const canIgnore = Boolean(meta && !meta.hasHardConflict);
+                  return (
+                    <li
+                      key={schedule.id}
+                      className='flex flex-wrap items-center justify-between gap-2 px-3 py-2'
+                    >
+                      <div className='min-w-0'>
+                        <p className='truncate text-body-sm font-medium text-text-primary'>
+                          {subject.code} · {schedule.section_name} ·{' '}
+                          {schedule.prof_name?.trim()
+                            ? cleanTeacherName(schedule.prof_name)
+                            : 'Unassigned professor'}
+                        </p>
+                        <div className='mt-0.5 flex flex-wrap items-center gap-1.5 text-caption text-text-secondary'>
+                          <span>
+                            {schedule.day_display} {formatTime(schedule.start_time)}–
+                            {formatTime(schedule.end_time)} ·{' '}
+                            {schedule.room_name ?? 'Online / Async'}
+                          </span>
+                          {reasons.map((reason) => (
+                            <Badge
+                              key={reason.key}
+                              tone={reason.isHard ? 'danger' : 'warning'}
+                              size='sm'
+                            >
+                              {reason.label}
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                      <div className='flex shrink-0 items-center gap-1.5'>
+                        {canIgnore && (
+                          <Button
+                            size='sm'
+                            variant='ghost'
+                            onClick={() => handleIgnoreSoftConflict(schedule.id)}
+                          >
+                            Ignore
+                          </Button>
+                        )}
+                        <Button
+                          size='sm'
+                          variant='secondary'
+                          icon={<Pencil size={13} aria-hidden='true' />}
+                          onClick={() => handleOpenEdit(schedule)}
+                        >
+                          Edit
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
+        ))}
+
+      {unplacedMeetings.length > 0 && (
+        <Alert tone='warning' title='Unplaced classes'>
           <p>
-            {conflictTotal} conflict{conflictTotal === 1 ? '' : 's'} found in the
-            active run. Conflicting rows are highlighted below.
+            {unplacedMeetings.length} meeting
+            {unplacedMeetings.length === 1 ? '' : 's'} could not be placed in the
+            active run. Resolve them one by one, or re-run generation with
+            auto-assign.
           </p>
-          <ul className='mt-1 list-disc space-y-1 pl-4'>
-            {Object.entries(conflicts ?? {})
-              .filter(([, entries]) => entries.length > 0)
-              .map(([key, entries]) => (
-                <li key={key}>
-                  {CONFLICT_LABELS[key] ?? key}: {entries.length}
-                </li>
-              ))}
+          <ul className='mt-1 max-h-48 space-y-1.5 overflow-y-auto pr-1'>
+            {unplacedMeetings.map((meeting) => (
+              <li
+                key={meeting.meeting_id}
+                className='flex flex-wrap items-start justify-between gap-2'
+              >
+                <span>
+                  <span className='font-medium text-text-primary'>
+                    {meeting.subject_code} — {meeting.subject_name}
+                  </span>
+                  <span className='block text-caption text-text-secondary'>
+                    {meeting.section_name} ·{' '}
+                    {meeting.prof_label?.trim()
+                      ? `Prof. ${cleanTeacherName(meeting.prof_label.trim())}`
+                      : 'Unassigned professor'}{' '}
+                    · {meeting.hours}h
+                  </span>
+                  <span className='block text-caption text-text-tertiary'>
+                    {meeting.reason}
+                  </span>
+                </span>
+                <Button
+                  size='sm'
+                  variant='secondary'
+                  className='h-8 px-2 text-xs'
+                  disabled={meeting.assignment_id <= 0}
+                  onClick={() => setResolvingMeeting(meeting)}
+                >
+                  Resolve
+                </Button>
+              </li>
+            ))}
           </ul>
+          <LinkButton
+            to='/registrar/schedule-management'
+            className='mt-2'
+            icon={<Sparkles size={16} aria-hidden='true' />}
+          >
+            Re-run with auto-assign
+          </LinkButton>
         </Alert>
       )}
 
@@ -489,25 +859,101 @@ export default function RegistrarTimetablePage() {
                 <SelectField
                   id='timetable-department'
                   label='Department'
-                  value={departmentFilter === null ? '' : String(departmentFilter)}
+                  value={
+                    effectiveDepartmentId === null
+                      ? 'all'
+                      : String(effectiveDepartmentId)
+                  }
                   onChange={(event) => {
                     const value = event.target.value;
-                    setDepartmentFilter(value === '' ? null : Number(value));
+                    setDepartmentFilter(
+                      value === 'all' || value === '' ? 'all' : Number(value)
+                    );
+                    setProgramFilter('');
+                    setSectionFilter(null);
+                    setViewMode('list');
                   }}
                   containerClassName='w-full sm:max-w-xs'
                   className='max-sm:h-9'
                 >
-                  <option value=''>All Departments</option>
+                  <option value='all'>All Departments</option>
                   {departments.map((department) => (
                     <option key={department.id} value={String(department.id)}>
                       {department.name}
                     </option>
                   ))}
                 </SelectField>
+                <SelectField
+                  id='timetable-program'
+                  label='Program'
+                  value={programFilter}
+                  onChange={(event) => {
+                    setProgramFilter(event.target.value);
+                    setSectionFilter(null);
+                    setViewMode('list');
+                  }}
+                  containerClassName='w-full sm:max-w-[10rem]'
+                  className='max-sm:h-9'
+                >
+                  <option value=''>All Programs</option>
+                  {programOptions.map((program) => (
+                    <option key={program} value={program}>
+                      {program}
+                    </option>
+                  ))}
+                </SelectField>
+                <SelectField
+                  id='timetable-section'
+                  label='Section'
+                  value={sectionFilter === null ? '' : String(sectionFilter)}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    const nextSection = value === '' ? null : Number(value);
+                    setSectionFilter(nextSection);
+                    setViewMode(nextSection === null ? 'list' : 'grid');
+                  }}
+                  containerClassName='w-full sm:max-w-xs'
+                  className='max-sm:h-9'
+                >
+                  <option value=''>All Sections</option>
+                  {sectionOptions.map(([id, name]) => (
+                    <option key={id} value={String(id)}>
+                      {name}
+                    </option>
+                  ))}
+                </SelectField>
               </div>
-              <p className='text-caption text-text-secondary'>
-                Showing {filteredSchedules.length} of {totalClasses} classes
-              </p>
+              <div className='flex flex-wrap items-center justify-between gap-2 sm:justify-end'>
+                <p className='text-caption text-text-secondary'>
+                  Showing {filteredSchedules.length} of{' '}
+                  {selectedDepartment ? scheduleList.length : totalClasses} classes
+                </p>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='secondary'
+                  className='hidden lg:inline-flex'
+                  icon={
+                    viewMode === 'list' ? (
+                      <LayoutGrid size={15} aria-hidden='true' />
+                    ) : (
+                      <List size={15} aria-hidden='true' />
+                    )
+                  }
+                  onClick={() => {
+                    if (viewMode === 'list') {
+                      if (sectionFilter === null && sectionOptions.length > 0) {
+                        setSectionFilter(sectionOptions[0][0]);
+                      }
+                      setViewMode('grid');
+                    } else {
+                      setViewMode('list');
+                    }
+                  }}
+                >
+                  {viewMode === 'list' ? 'Grid View' : 'List View'}
+                </Button>
+              </div>
             </div>
             <SegmentedControl<DayFilter>
               options={dayOptions}
@@ -535,7 +981,7 @@ export default function RegistrarTimetablePage() {
             <EmptyState
               icon={CalendarDays}
               title='No classes match your filters'
-              description='Try a different professor, department, or day.'
+              description='Try a different professor, department, section, or day.'
               action={
                 <Button variant='secondary' onClick={clearFilters}>
                   Clear filters
@@ -544,7 +990,105 @@ export default function RegistrarTimetablePage() {
             />
           ) : (
             <>
-              <div className='hidden lg:block'>
+              {viewMode === 'grid' && filteredSchedules.length > 0 && (
+                <div className='hidden overflow-auto rounded-card border border-border bg-surface lg:block lg:max-h-[68vh]'>
+                  <div className='min-w-[920px]'>
+                    <div
+                      className='grid gap-px bg-border-light'
+                      style={{
+                        gridTemplateColumns: '72px repeat(6, minmax(0, 1fr))',
+                        gridTemplateRows: `2.75rem repeat(${
+                          gridEndHour - gridStartHour + 1
+                        }, 5rem)`,
+                      }}
+                    >
+                      <div className='sticky left-0 top-0 z-30 bg-surface' />
+                      {DAY_LABELS.map((day) => (
+                        <div
+                          key={day}
+                          className='sticky top-0 z-20 flex items-center justify-center border-b border-border-light bg-surface px-2 text-body-sm font-medium text-text-primary'
+                        >
+                          {day}
+                        </div>
+                      ))}
+
+                      {gridHours.map((hour, index) => (
+                        <div
+                          key={hour}
+                          className='sticky left-0 z-10 border-b border-border-light bg-surface'
+                          style={{ gridColumn: 1, gridRow: index + 2 }}
+                        >
+                          <span className='flex h-full w-full items-start justify-end px-2 pt-1.5 text-caption leading-none text-text-secondary'>
+                            {formatHour(hour)}
+                          </span>
+                        </div>
+                      ))}
+
+                      {filteredSchedules.map((schedule) => {
+                        const placement = placementFor(schedule, gridStartHour);
+                        const laneInfo = gridLanes.get(schedule) ?? {
+                          lane: 0,
+                          laneCount: 1,
+                        };
+                        const subject = splitSubject(schedule.subject_label);
+                        const hasConflict = activeConflictClassIds.has(schedule.id);
+                        const isAsync =
+                          schedule.room === null ||
+                          schedule.mode === 'async' ||
+                          schedule.mode_display?.toLowerCase() === 'asynchronous';
+                        return (
+                          <button
+                            key={schedule.id}
+                            type='button'
+                            onClick={() => handleOpenEdit(schedule)}
+                            className={`flex min-h-0 min-w-0 flex-col justify-between gap-0.5 overflow-hidden rounded-control border p-1.5 text-left leading-tight transition hover:brightness-95 ${
+                              laneInfo.laneCount > 1 ? 'my-1' : 'm-1'
+                            } ${
+                              hasConflict
+                                ? 'border-danger/60 bg-danger-soft/60 text-danger'
+                                : isAsync
+                                  ? 'border-indigo-300 bg-indigo-50 text-indigo-900'
+                                  : 'border-apple-green-300 bg-apple-green-50 text-apple-green-900'
+                            }`}
+                            style={{
+                              gridColumn: placement.dayColumn,
+                              gridRow: `${placement.startRow} / span ${placement.rowSpan}`,
+                              ...(laneInfo.laneCount > 1
+                                ? {
+                                    width: `calc(${100 / laneInfo.laneCount}% - 4px)`,
+                                    marginLeft: `calc(${
+                                      (100 / laneInfo.laneCount) * laneInfo.lane
+                                    }% + 2px)`,
+                                  }
+                                : {}),
+                            }}
+                            title={`${subject.code} · ${schedule.section_name} · ${cleanTeacherName(
+                              schedule.prof_name
+                            )} · ${placement.timeLabel} · ${
+                              isAsync ? 'Online / Async' : schedule.room_name ?? 'Online'
+                            } (Click to edit)`}
+                          >
+                            <div className='min-h-0 min-w-0'>
+                              <p className='truncate text-[11px] font-semibold'>
+                                {subject.code} · {schedule.section_name}
+                              </p>
+                              <p className='truncate text-[11px] opacity-85'>
+                                {cleanTeacherName(schedule.prof_name)}
+                              </p>
+                            </div>
+                            <p className='truncate text-[10px] font-medium opacity-80'>
+                              {placement.timeLabel} ·{' '}
+                              {isAsync ? 'Online / Async' : schedule.room_name ?? 'Online'}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className={viewMode === 'list' || filteredSchedules.length === 0 ? 'hidden lg:block' : 'hidden'}>
                 <TableContainer className='max-h-[65vh] overflow-y-auto'>
                   <Table className='min-w-[900px]'>
                     <THead>
@@ -582,7 +1126,7 @@ export default function RegistrarTimetablePage() {
                           <TR
                             key={schedule.id}
                             className={
-                              conflictingClassIds.has(schedule.id)
+                              activeConflictClassIds.has(schedule.id)
                                 ? 'bg-danger-soft/40'
                                 : undefined
                             }
@@ -672,7 +1216,7 @@ export default function RegistrarTimetablePage() {
                             <li key={schedule.id}>
                               <Card
                                 className={
-                                  conflictingClassIds.has(schedule.id)
+                                  activeConflictClassIds.has(schedule.id)
                                     ? 'border-danger/40 bg-danger-soft/40 p-3 sm:p-4'
                                     : 'p-3 sm:p-4'
                                 }
@@ -760,7 +1304,11 @@ export default function RegistrarTimetablePage() {
           if (!exporting) setExportOpen(false);
         }}
         title='Export timetable'
-        description='Choose a format to download the current timetable.'
+        description={
+          selectedDepartment
+            ? `Exporting ${selectedDepartment.name}. Choose a format to download.`
+            : 'Exporting all departments. Choose a format to download.'
+        }
         size='sm'
         footer={
           <Button
@@ -1005,6 +1553,14 @@ export default function RegistrarTimetablePage() {
             />
           </form>
         </Modal>
+      )}
+
+      {resolvingMeeting && (
+        <ResolveUnplacedModal
+          runId={activeRun?.id ?? null}
+          meeting={resolvingMeeting}
+          onClose={() => setResolvingMeeting(null)}
+        />
       )}
     </section>
   );

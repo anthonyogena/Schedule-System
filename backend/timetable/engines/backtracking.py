@@ -37,8 +37,10 @@ def _candidates(
 
 def backtracking(scenario: Scenario, time_limit_s: float = 30.0) -> Dict[int, Placement]:
     meetings = scenario.meetings
+    fixed = dict(scenario.fixed_placements)
+    target_total = len(meetings) + len(fixed)
     start_time = time.monotonic()
-    best_partial: Dict[int, Placement] = {}
+    best_partial: Dict[int, Placement] = dict(fixed)
 
     def timed_out() -> bool:
         return time.monotonic() - start_time >= time_limit_s
@@ -52,7 +54,7 @@ def backtracking(scenario: Scenario, time_limit_s: float = 30.0) -> Dict[int, Pl
         if len(placed) > len(best_partial):
             best_partial = dict(placed)
 
-        if len(placed) == len(meetings):
+        if len(placed) == target_total:
             return dict(placed)
 
         best: Optional[Tuple[int, Meeting, List[Tuple[int, int]]]] = None
@@ -86,5 +88,5 @@ def backtracking(scenario: Scenario, time_limit_s: float = 30.0) -> Dict[int, Pl
 
         return None
 
-    solution = search({})
+    solution = search(dict(fixed))
     return solution if solution is not None else best_partial

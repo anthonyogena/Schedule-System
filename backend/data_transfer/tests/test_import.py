@@ -6,6 +6,7 @@ from datetime import date, time as dtime
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.test import TestCase
 from openpyxl import load_workbook
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
@@ -682,6 +683,91 @@ class ImportEmailProfessorsTests(ImportTestCase):
                 for e in response.data["errors"]
             )
         )
+
+    def test_availability_accepts_professor_email_reference(self):
+        self.auth(self.reg_token)
+        sheets = self._core_sheets(
+            [
+                [
+                    None,
+                    "roberto.mendoza@cvsu.edu.ph",
+                    "Roberto",
+                    "Mendoza",
+                    self.dept.id,
+                    6,
+                    3,
+                ],
+            ]
+        )
+        sheets.update(
+            {
+                "Assignments": [
+                    ["id", "professor_id", "subject_id", "section_id"]
+                ],
+                "Meetings": [["id", "assignment_id", "order", "mode"]],
+                "Availability": [
+                    [
+                        "id",
+                        "professor_id",
+                        "professor_email",
+                        "day",
+                        "start_time",
+                        "end_time",
+                    ],
+                    # Email in professor_id (v13 layout)...
+                    [
+                        None,
+                        "Roberto.Mendoza@CVSU.edu.ph",
+                        None,
+                        "Monday",
+                        "08:00",
+                        "10:00",
+                    ],
+                    # ...and the explicit professor_email column.
+                    [
+                        None,
+                        None,
+                        "roberto.mendoza@cvsu.edu.ph",
+                        "Tuesday",
+                        "08:00",
+                        "10:00",
+                    ],
+                ],
+                "BusyBlocks": [
+                    [
+                        "id",
+                        "professor_id",
+                        "professor_email",
+                        "day",
+                        "start_time",
+                        "end_time",
+                    ]
+                ],
+            }
+        )
+        xlsx = self._make_xlsx(sheets)
+        response = self.client.post(
+            self.url_preview, {"file": xlsx}, format="multipart"
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data["valid"], response.data.get("errors"))
+        self.assertFalse(
+            any("not found" in e["message"] for e in response.data["errors"])
+        )
+
+        token = response.data["preview_token"]
+        commit = self.client.post(
+            self.url_commit, {"preview_token": token}, format="json"
+        )
+        self.assertEqual(commit.status_code, 200)
+        self.assertTrue(commit.data["committed"])
+
+        prof = Professors.objects.get(
+            user__email__iexact="roberto.mendoza@cvsu.edu.ph"
+        )
+        windows = AvailabilityWindow.objects.filter(prof=prof).order_by("day")
+        self.assertEqual(windows.count(), 2)
+        self.assertEqual([window.day for window in windows], [0, 1])
 
 
 class ImportSectionProgramTests(ImportTestCase):
@@ -2349,3 +2435,142 @@ class CurriculumImportTests(ImportTestCase):
             "skip",
         )
         self.assertEqual(response.data["summary"]["skipped"], 1)
+
+
+class ImportBatchDeleteTests(APITestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.registrar = User.objects.create_user(
+            username="batchreg",
+            email="batchreg@example.com",
+            password="pass12345",
+            is_staff=True,
+        )
+        self.professor_user = User.objects.create_user(
+            username="batchprof",
+            email="batchprof@example.com",
+            password="pass12345",
+        )
+        self.batch = ImportBatch.objects.create(filename="old.xlsx")
+
+    def test_registrar_can_delete_batch_record(self):
+        self.client.force_authenticate(user=self.registrar)
+        response = self.client.delete(
+            f"/api/imports/batches/{self.batch.id}/"
+        )
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(
+            ImportBatch.objects.filter(pk=self.batch.pk).exists()
+        )
+
+    def test_non_registrar_cannot_delete_batch_record(self):
+        self.client.force_authenticate(user=self.professor_user)
+        response = self.client.delete(
+            f"/api/imports/batches/{self.batch.id}/"
+        )
+        self.assertIn(response.status_code, (401, 403))
+        self.assertTrue(
+            ImportBatch.objects.filter(pk=self.batch.pk).exists()
+        )
+
+
+class ImportBatchScopeTests(TestCase):
+    def test_scoped_ids_reads_created_and_updated(self):
+        batch = ImportBatch.objects.create(
+            filename="scope.xlsx",
+            manifest={
+                "created": [
+                    {"model": "catalog.section", "pk": 4},
+                    {"model": "timetable.assignment", "pk": 9},
+                ],
+                "updated": [
+                    {"model": "catalog.subject", "pk": 7, "before": {}},
+                    {"model": "catalog.section", "pk": 5, "before": {}},
+                    {"model": "users.professors", "pk": 3, "before": {}},
+                ],
+            },
+        )
+
+        scope = batch.scoped_ids()
+
+        self.assertEqual(scope["section_ids"], {4, 5})
+        self.assertEqual(scope["subject_ids"], {7})
+        self.assertEqual(scope["assignment_ids"], {9})
+
+    def test_scoped_ids_is_empty_without_manifest(self):
+        batch = ImportBatch.objects.create(filename="empty.xlsx", manifest={})
+
+        self.assertEqual(
+            batch.scoped_ids(),
+            {"section_ids": set(), "subject_ids": set(), "assignment_ids": set()},
+        )
+
+
+class SubjectPrerequisitesImportTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create_user(
+            username="prereqreg", email="prereqreg@example.com", password="pass12345", is_staff=True
+        )
+        self.dept = Department.objects.create(name="CS Prereq")
+
+    def _xlsx_file(self, subjects_rows, filename="prereqs.xlsx"):
+        from openpyxl import Workbook
+
+        wb = Workbook()
+        ws_d = wb.active
+        ws_d.title = "Departments"
+        ws_d.append(["id", "name"])
+        ws_r = wb.create_sheet("Rooms")
+        ws_r.append(["id", "name", "capacity"])
+        ws_s = wb.create_sheet("Subjects")
+        ws_s.append(["id", "code", "title", "units", "description", "prerequisites"])
+        for row in subjects_rows:
+            ws_s.append(row)
+        ws_sec = wb.create_sheet("Sections")
+        ws_sec.append(["id", "name", "headcount"])
+        ws_p = wb.create_sheet("Professors")
+        ws_p.append(["id", "email", "department_name"])
+        buf = BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        buf.name = filename
+        return buf
+
+    def test_import_subject_description_and_forward_prerequisites_and_rollback(self):
+        existing = Subject.objects.create(code="CS 101", title="Intro", units=3)
+        raw = self._xlsx_file([
+            # Forward reference: CS 201 appears before CS 102 in workbook
+            [None, "CS 201", "Algorithms", 3, "Algorithm analysis.", "CS 101, CS 102"],
+            [None, "CS 102", "Data Structures", 3, "Linear & tree structures.", "CS 101"],
+            [existing.pk, "CS 101", "Intro Updated", 3, "Updated intro.", ""],
+        ], filename="prereqs.xlsx")
+        parsed = processor.parse_file(raw)
+        preview = processor.validate_all(parsed)
+        self.assertTrue(preview.valid, preview.errors)
+
+        commit = processor.commit(preview.preview_token, submitted_by=self.user)
+        self.assertTrue(commit.committed, commit.errors)
+
+        cs201 = Subject.objects.get(code="CS 201")
+        cs102 = Subject.objects.get(code="CS 102")
+        self.assertEqual(cs201.description, "Algorithm analysis.")
+        self.assertEqual(set(cs201.prerequisites.values_list("code", flat=True)), {"CS 101", "CS 102"})
+        self.assertEqual(set(cs102.prerequisites.values_list("code", flat=True)), {"CS 101"})
+
+        batch = ImportBatch.objects.get(pk=commit.batch_id)
+        processor.rollback(batch)
+        self.assertFalse(Subject.objects.filter(code="CS 201").exists())
+        existing.refresh_from_db()
+        self.assertEqual(existing.title, "Intro")
+
+    def test_unknown_or_self_prerequisite_fails_preview_clearly(self):
+        raw = self._xlsx_file([
+            [None, "CS 301", "OS", 3, "Operating systems", "CS 301, NOPE 999"],
+        ], filename="bad_prereqs.xlsx")
+        parsed = processor.parse_file(raw)
+        preview = processor.validate_all(parsed)
+        self.assertFalse(preview.valid)
+        messages = [e.message for e in preview.errors if e.field == "prerequisites"]
+        self.assertTrue(any("cannot list itself" in m for m in messages), messages)
+        self.assertTrue(any("Unknown prerequisite subject code 'NOPE 999'" in m for m in messages), messages)

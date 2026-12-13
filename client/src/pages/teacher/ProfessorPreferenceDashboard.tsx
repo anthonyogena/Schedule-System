@@ -12,7 +12,12 @@ import ProfessorAvailabilityGrid from './components/ProfessorAvailabilityGrid';
 import ProfessorCoursePreferenceForm from './components/ProfessorCoursePreferenceForm';
 import {
   Alert,
+  Badge,
   Button,
+  Card,
+  CardBody,
+  CardHeader,
+  CardTitle,
   EmptyState,
   PageHeader,
   SegmentedControl,
@@ -21,6 +26,20 @@ import {
 } from '../../components/ui';
 
 type Tab = 'availability' | 'preferences' | 'submission';
+
+const SUBMISSION_STATUS_ORDER = {
+  rejected: 0,
+  submitted: 1,
+  published: 2,
+  draft: 3,
+} as const;
+
+const SUBMISSION_STATUS_BADGE = {
+  draft: { label: 'Draft', tone: 'neutral' as const },
+  submitted: { label: 'Submitted', tone: 'warning' as const },
+  published: { label: 'Approved · Published', tone: 'success' as const },
+  rejected: { label: 'Rejected', tone: 'danger' as const },
+};
 
 export default function ProfessorPreferenceDashboard() {
   const [activeTab, setActiveTab] = useState<Tab>('availability');
@@ -230,6 +249,80 @@ export default function ProfessorPreferenceDashboard() {
                   </span>
                 )}
               </div>
+
+              <Card>
+                <CardHeader>
+                  <div>
+                    <CardTitle>Preference status</CardTitle>
+                    <p className='mt-1 text-body-sm text-text-secondary'>
+                      Current review status for each subject preference this term.
+                    </p>
+                  </div>
+                </CardHeader>
+                <CardBody className='divide-y divide-border-light p-0'>
+                  {[...(preferences ?? [])]
+                    .sort(
+                      (a, b) =>
+                        (SUBMISSION_STATUS_ORDER[a.status] ?? 9) -
+                          (SUBMISSION_STATUS_ORDER[b.status] ?? 9) ||
+                        a.subject_code.localeCompare(b.subject_code)
+                    )
+                    .map((pref) => {
+                      const badge = SUBMISSION_STATUS_BADGE[pref.status];
+                      const timestamp = pref.published_at || pref.submitted_at;
+                      const canEdit =
+                        pref.status === 'draft' || pref.status === 'rejected';
+                      return (
+                        <div
+                          key={pref.id}
+                          className='flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:justify-between'
+                        >
+                          <div className='min-w-0 space-y-0.5'>
+                            <p className='text-body-sm font-medium text-text-primary'>
+                              {pref.subject_code} · {pref.subject_title}
+                            </p>
+                            {pref.subject_description?.trim() && (
+                              <p className='line-clamp-1 text-caption text-text-secondary'>
+                                {pref.subject_description.trim()}
+                              </p>
+                            )}
+                            <p className='text-caption text-text-tertiary'>
+                              {pref.section_name || 'Any section'}
+                              {timestamp
+                                ? ` · ${new Date(timestamp).toLocaleDateString()}`
+                                : ''}
+                            </p>
+                            {pref.review_notes && (
+                              <p
+                                className={
+                                  pref.status === 'rejected'
+                                    ? 'text-caption text-danger'
+                                    : 'text-caption text-text-secondary'
+                                }
+                              >
+                                Reviewer notes: {pref.review_notes}
+                              </p>
+                            )}
+                          </div>
+                          <div className='flex shrink-0 items-center gap-2'>
+                            <Badge tone={badge.tone} size='sm'>
+                              {badge.label}
+                            </Badge>
+                            {canEdit && (
+                              <Button
+                                size='sm'
+                                variant='secondary'
+                                onClick={() => setActiveTab('preferences')}
+                              >
+                                Edit
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                </CardBody>
+              </Card>
             </>
           )}
         </div>

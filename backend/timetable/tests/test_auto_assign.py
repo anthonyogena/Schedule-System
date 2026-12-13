@@ -10,6 +10,7 @@ from rest_framework.test import APITestCase
 from catalog.models import (
     Department,
     ProfessorSubject,
+    Room,
     Section,
     SectionSubject,
     Subject,
@@ -509,6 +510,128 @@ class AutoAssignServiceTests(TestCase):
         self.assertEqual(assignment.prof, cs_prof)
 
 
+    def test_tier2_assigns_same_department_professor_without_qualification(self):
+        subject = make_subject("COSC 50")
+        section = make_section("BSCS 1-A", "BSCS")
+        require(section, subject)
+        blocked = make_professor(self.dept, "prof_tier1_capped", max_daily_hours=0)
+        qualify(blocked, subject)
+        fallback = make_professor(self.dept, "prof_tier2")
+        AvailabilityWindow.objects.create(
+            prof=fallback, day=0, start_time=time(8, 0), end_time=time(12, 0)
+        )
+
+        result = auto_assign_professors(self.term)
+
+        self.assertEqual(result["created"], 1)
+        self.assertEqual(Assignment.objects.get().prof, fallback)
+
+    def test_tier2_is_not_used_when_tier1_has_capacity(self):
+        subject = make_subject("COSC 50")
+        require(make_section("BSCS 1-A", "BSCS"), subject)
+        preferred = make_professor(self.dept, "prof_tier1")
+        qualify(preferred, subject)
+        AvailabilityWindow.objects.create(
+            prof=preferred, day=0, start_time=time(8, 0), end_time=time(12, 0)
+        )
+        fallback = make_professor(self.dept, "prof_tier2")
+        AvailabilityWindow.objects.create(
+            prof=fallback, day=0, start_time=time(8, 0), end_time=time(12, 0)
+        )
+
+        auto_assign_professors(self.term)
+
+        self.assertEqual(Assignment.objects.get().prof, preferred)
+
+    def test_tier2_picks_least_loaded_professor(self):
+        subject = make_subject("COSC 50")
+        require(make_section("BSCS 1-A", "BSCS"), subject)
+        blocked = make_professor(self.dept, "prof_tier1_capped", max_daily_hours=0)
+        qualify(blocked, subject)
+
+        busy = make_professor(self.dept, "prof_tier2_busy")
+        free = make_professor(self.dept, "prof_tier2_free")
+        for professor in (busy, free):
+            AvailabilityWindow.objects.create(
+                prof=professor, day=0, start_time=time(8, 0), end_time=time(18, 0)
+            )
+        other_section = make_section("BSCS 2-A", "BSCS")
+        other_subject = make_subject("COSC 60")
+        manual = Assignment.objects.create(
+            prof=busy,
+            subject=other_subject,
+            section=other_section,
+            term=self.term,
+            source=Assignment.Source.MANUAL,
+        )
+        MeetingSlot.objects.create(
+            assignment=manual, order=1, mode=MeetingSlot.Mode.SYNC, duration_slots=3
+        )
+
+        auto_assign_professors(self.term)
+
+        self.assertEqual(Assignment.objects.get(section__name="BSCS 1-A").prof, free)
+
+    def test_tier2_requires_availability_windows(self):
+        subject = make_subject("COSC 50")
+        require(make_section("BSCS 1-A", "BSCS"), subject)
+        blocked = make_professor(self.dept, "prof_tier1_capped", max_daily_hours=0)
+        qualify(blocked, subject)
+        make_professor(self.dept, "prof_tier2_no_windows")
+
+        result = auto_assign_professors(self.term)
+
+        self.assertEqual(result["created"], 0)
+        self.assertEqual(result["unmatched"], 1)
+
+    def test_tier2_respects_department_scope_argument(self):
+        other_dept = make_department("Department of Management")
+        subject = make_subject("COSC 50")
+        require(make_section("BSCS 1-A", "BSCS"), subject)
+        for department, name in (
+            (self.dept, "prof_tier1_cs"),
+            (other_dept, "prof_tier1_mgmt"),
+        ):
+            qualify(make_professor(department, name, max_daily_hours=0), subject)
+        cs_fallback = make_professor(self.dept, "prof_tier2_cs")
+        mgmt_fallback = make_professor(other_dept, "prof_tier2_mgmt")
+        for professor in (cs_fallback, mgmt_fallback):
+            AvailabilityWindow.objects.create(
+                prof=professor, day=0, start_time=time(8, 0), end_time=time(12, 0)
+            )
+
+        auto_assign_professors(self.term, department=self.dept)
+
+        self.assertEqual(Assignment.objects.get().prof, cs_fallback)
+
+    def test_tier2_ignores_subjects_no_department_claims(self):
+        subject = make_subject("COSC 50")
+        require(make_section("BSCS 1-A", "BSCS"), subject)
+        fallback = make_professor(self.dept, "prof_no_subject_link")
+        AvailabilityWindow.objects.create(
+            prof=fallback, day=0, start_time=time(8, 0), end_time=time(12, 0)
+        )
+
+        result = auto_assign_professors(self.term)
+
+        self.assertEqual(result["created"], 0)
+        self.assertEqual(result["unmatched"], 1)
+
+    def test_section_scope_limits_requirements(self):
+        subject = make_subject("COSC 50")
+        first = make_section("BSCS 1-A", "BSCS")
+        second = make_section("BSCS 1-B", "BSCS")
+        require(first, subject)
+        require(second, subject)
+        professor = make_professor(self.dept, "prof_scope")
+        qualify(professor, subject)
+
+        result = auto_assign_professors(self.term, section_ids=[first.id])
+
+        self.assertEqual(result["created"], 1)
+        self.assertEqual(Assignment.objects.get().section, first)
+
+
 class AutoAssignApiTests(APITestCase):
     def setUp(self):
         self.registrar = User.objects.create_user(
@@ -904,3 +1027,318 @@ class ScheduleMyDepartmentFilterTests(APITestCase):
             f"/api/schedules/my?term={self.term.id}&department_id=999999"
         )
         self.assertEqual(response.status_code, 400)
+
+    def test_department_head_can_switch_between_department_and_personal_scope(self):
+        head_prof = make_professor(self.cs_dept, "head_cs_scope_prof")
+        self.cs_dept.head = head_prof.user
+        self.cs_dept.save(update_fields=["head"])
+        head_section = make_section("BSCS 2-A", "BSCS", term=self.term)
+        head_assign = Assignment.objects.create(
+            prof=head_prof,
+            subject=make_subject("COSC 75"),
+            section=head_section,
+            term=self.term,
+        )
+        head_cls = ScheduledClass.objects.create(
+            run=self.run,
+            assignment=head_assign,
+            day=1,
+            start_time=time(10, 0),
+            duration_slots=2,
+            term=self.term,
+        )
+        head_token = Token.objects.create(user=head_prof.user)
+        self.auth(head_token)
+
+        dept_res = self.client.get(
+            f"/api/schedules/my?term={self.term.id}&scope=department"
+        )
+        self.assertEqual(dept_res.status_code, 200)
+        self.assertEqual(
+            {row["id"] for row in dept_res.data},
+            {self.cs_class.id, head_cls.id},
+        )
+
+        personal_res = self.client.get(f"/api/schedules/my?term={self.term.id}")
+        self.assertEqual(personal_res.status_code, 200)
+        self.assertEqual([row["id"] for row in personal_res.data], [head_cls.id])
+
+        foreign_res = self.client.get(
+            f"/api/schedules/my?term={self.term.id}&department_id={self.hm_dept.id}"
+        )
+        self.assertEqual(foreign_res.status_code, 403)
+
+
+class DepartmentLoadWorkflowTests(APITestCase):
+    def setUp(self):
+        self.registrar = User.objects.create_user(
+            username="wf_reg", password="pass12345", is_staff=True
+        )
+        self.reg_token = Token.objects.create(user=self.registrar)
+        self.term = make_term(semester=1, is_active=True)
+
+        self.cs_dept = make_department("Department of Computer Studies")
+        self.hm_dept = make_department("Department of Hospitality Management")
+
+        self.cs_head = User.objects.create_user(
+            username="cs_head_wf", password="pass12345"
+        )
+        self.cs_dept.head = self.cs_head
+        self.cs_dept.save(update_fields=["head"])
+        self.cs_head_token = Token.objects.create(user=self.cs_head)
+
+        self.cs_prof = make_professor(self.cs_dept, "cs_prof_wf")
+        self.hm_prof = make_professor(self.hm_dept, "hm_prof_wf")
+        self.regular_prof_token = Token.objects.create(user=self.hm_prof.user)
+
+        self.cs_subj = make_subject("COSC 55")
+        self.cs_sec = make_section("BSCS 1-B", "BSCS", term=self.term)
+        self.hm_sec = make_section("BSHM 1-B", "BSHM", term=self.term)
+
+    def auth(self, token):
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+
+    def test_dept_head_can_crud_own_assignments_and_is_blocked_cross_dept(self):
+        # Empty submit is rejected clearly
+        self.auth(self.cs_head_token)
+        empty_sub = self.client.post(
+            f"/api/department-load-submissions/{self.cs_dept.id}/status/",
+            {"term_id": self.term.id, "action": "submit"},
+            format="json",
+        )
+        self.assertEqual(empty_sub.status_code, 400)
+
+        # Foreign professor is rejected
+        bad_prof = self.client.post(
+            "/api/assignments/",
+            {
+                "prof": self.hm_prof.id,
+                "subject": self.cs_subj.id,
+                "section": self.cs_sec.id,
+                "term": self.term.id,
+                "meetings": [{"order": 1, "mode": "sync", "duration_slots": 2}],
+            },
+            format="json",
+        )
+        self.assertEqual(bad_prof.status_code, 400)
+
+        # Foreign program section is rejected
+        bad_sec = self.client.post(
+            "/api/assignments/",
+            {
+                "prof": self.cs_prof.id,
+                "subject": self.cs_subj.id,
+                "section": self.hm_sec.id,
+                "term": self.term.id,
+                "meetings": [{"order": 1, "mode": "sync", "duration_slots": 2}],
+            },
+            format="json",
+        )
+        self.assertEqual(bad_sec.status_code, 400)
+
+        # Regular professor still receives 403
+        self.auth(self.regular_prof_token)
+        reg_prof_post = self.client.post(
+            "/api/assignments/",
+            {
+                "prof": self.hm_prof.id,
+                "subject": self.cs_subj.id,
+                "section": self.hm_sec.id,
+                "term": self.term.id,
+                "meetings": [{"order": 1, "mode": "sync", "duration_slots": 2}],
+            },
+            format="json",
+        )
+        self.assertEqual(reg_prof_post.status_code, 403)
+
+        # Own-dept create -> update -> submit -> edit blocked -> reopen -> lock -> unlock
+        self.auth(self.cs_head_token)
+        created = self.client.post(
+            "/api/assignments/",
+            {
+                "prof": self.cs_prof.id,
+                "subject": self.cs_subj.id,
+                "section": self.cs_sec.id,
+                "term": self.term.id,
+                "meetings": [{"order": 1, "mode": "sync", "duration_slots": 2}],
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        assign_id = created.data["id"]
+
+        submitted = self.client.post(
+            f"/api/department-load-submissions/{self.cs_dept.id}/status/",
+            {"term_id": self.term.id, "action": "submit"},
+            format="json",
+        )
+        self.assertEqual(submitted.status_code, 200)
+        self.assertEqual(submitted.data["status"], "submitted")
+
+        # Edits & auto-assign blocked while submitted
+        blocked_edit = self.client.patch(
+            f"/api/assignments/{assign_id}/",
+            {"meetings": [{"order": 1, "mode": "sync", "duration_slots": 3}]},
+            format="json",
+        )
+        self.assertEqual(blocked_edit.status_code, 400)
+
+        blocked_auto = self.client.post(
+            "/api/schedules/auto-assign",
+            {"term_id": self.term.id},
+            format="json",
+        )
+        self.assertEqual(blocked_auto.status_code, 400)
+
+        # Reopen works while submitted
+        reopened = self.client.post(
+            f"/api/department-load-submissions/{self.cs_dept.id}/status/",
+            {"term_id": self.term.id, "action": "reopen"},
+            format="json",
+        )
+        self.assertEqual(reopened.status_code, 200)
+        self.assertEqual(reopened.data["status"], "draft")
+
+        # Registrar locks -> Dept Head cannot reopen
+        self.auth(self.reg_token)
+        locked = self.client.post(
+            f"/api/department-load-submissions/{self.cs_dept.id}/status/",
+            {"term_id": self.term.id, "action": "lock"},
+            format="json",
+        )
+        self.assertEqual(locked.status_code, 200)
+        self.assertEqual(locked.data["status"], "locked")
+
+        self.auth(self.cs_head_token)
+        blocked_reopen = self.client.post(
+            f"/api/department-load-submissions/{self.cs_dept.id}/status/",
+            {"term_id": self.term.id, "action": "reopen"},
+            format="json",
+        )
+        self.assertEqual(blocked_reopen.status_code, 400)
+
+        # Registrar unlocks -> Dept Head can delete unplaced load
+        self.auth(self.reg_token)
+        unlocked = self.client.post(
+            f"/api/department-load-submissions/{self.cs_dept.id}/status/",
+            {"term_id": self.term.id, "action": "unlock"},
+            format="json",
+        )
+        self.assertEqual(unlocked.status_code, 200)
+        self.auth(self.cs_head_token)
+        deleted = self.client.delete(f"/api/assignments/{assign_id}/")
+        self.assertEqual(deleted.status_code, 204)
+
+
+class PerDepartmentScheduleGenerationTests(APITestCase):
+    def setUp(self):
+        self.registrar = User.objects.create_user(
+            username="pdept_reg", password="pass12345", is_staff=True
+        )
+        self.reg_token = Token.objects.create(user=self.registrar)
+        self.term = make_term(semester=1, is_active=True)
+
+        self.cs_dept = make_department("Department of Computer Studies")
+        self.hm_dept = make_department("Department of Hospitality Management")
+        self.hm_head = User.objects.create_user(
+            username="hm_head_gen", password="pass12345"
+        )
+        self.hm_dept.head = self.hm_head
+        self.hm_dept.save(update_fields=["head"])
+        self.hm_head_token = Token.objects.create(user=self.hm_head)
+
+        # Single shared General room across both departments
+        self.shared_room = Room.objects.create(
+            name="Shared Room 101",
+            capacity=50,
+            room_type=Room.RoomType.GENERAL,
+        )
+
+        self.cs_prof = make_professor(self.cs_dept, "pdept_cs_prof")
+        self.hm_prof = make_professor(self.hm_dept, "pdept_hm_prof")
+        for prof in (self.cs_prof, self.hm_prof):
+            # Exactly one 4-hour Monday window: enough for both 2h classes back-to-back without collision
+            AvailabilityWindow.objects.create(
+                prof=prof, day=0, start_time=time(8, 0), end_time=time(12, 0), is_preferred=True
+            )
+
+        self.cs_subj = make_subject("COSC 60")
+        self.hm_subj = make_subject("BSHM 30")
+        self.cs_sec = make_section("BSCS 2-A", "BSCS", term=self.term)
+        self.hm_sec = make_section("BSHM 2-A", "BSHM", term=self.term)
+
+        self.cs_assign = Assignment.objects.create(
+            prof=self.cs_prof, subject=self.cs_subj, section=self.cs_sec, term=self.term
+        )
+        MeetingSlot.objects.create(
+            assignment=self.cs_assign, order=1, mode="sync", duration_slots=2
+        )
+        self.hm_assign = Assignment.objects.create(
+            prof=self.hm_prof, subject=self.hm_subj, section=self.hm_sec, term=self.term
+        )
+        MeetingSlot.objects.create(
+            assignment=self.hm_assign, order=1, mode="sync", duration_slots=2
+        )
+
+    def auth(self, token):
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+
+    def test_per_department_generation_locks_other_depts_and_avoids_room_collision(self):
+        # 1. Registrar generates CS department first
+        self.auth(self.reg_token)
+        res_cs = self.client.post(
+            "/api/schedules/generate",
+            {
+                "algorithm": "min_conflicts",
+                "term_id": self.term.id,
+                "department_id": self.cs_dept.id,
+                "auto_assign": False,
+                "force": True,
+            },
+            format="json",
+        )
+        self.assertEqual(res_cs.status_code, 201, res_cs.data)
+        self.assertTrue(res_cs.data["feasible"])
+        self.assertEqual(res_cs.data["class_count"], 1)
+        run_id = res_cs.data["run_id"]
+        cs_cls = ScheduledClass.objects.get(run_id=run_id, assignment=self.cs_assign)
+
+        # 2. HM Department Head tries to generate foreign dept -> 403
+        self.auth(self.hm_head_token)
+        forbidden = self.client.post(
+            "/api/schedules/generate",
+            {
+                "algorithm": "min_conflicts",
+                "term_id": self.term.id,
+                "department_id": self.cs_dept.id,
+                "auto_assign": False,
+            },
+            format="json",
+        )
+        self.assertEqual(forbidden.status_code, 403)
+
+        # 3. HM Department Head generates own dept -> merges into run_id, avoids CS's room time
+        res_hm = self.client.post(
+            "/api/schedules/generate",
+            {
+                "algorithm": "min_conflicts",
+                "term_id": self.term.id,
+                "auto_assign": False,
+                "force": True,
+            },
+            format="json",
+        )
+        self.assertEqual(res_hm.status_code, 201, res_hm.data)
+        self.assertTrue(res_hm.data["feasible"], res_hm.data["violations"])
+        self.assertEqual(res_hm.data["run_id"], run_id)
+        self.assertEqual(res_hm.data["preserved_other_classes"], 1)
+
+        classes = list(ScheduledClass.objects.filter(run_id=run_id).order_by("start_time"))
+        self.assertEqual(len(classes), 2)
+        cs_cls_after = next(c for c in classes if c.assignment_id == self.cs_assign.id)
+        hm_cls = next(c for c in classes if c.assignment_id == self.hm_assign.id)
+        # CS slot remained intact
+        self.assertEqual(cs_cls_after.start_time, cs_cls.start_time)
+        # HM slot in same room does NOT overlap CS slot
+        self.assertEqual(hm_cls.room_id, self.shared_room.id)
+        self.assertNotEqual(hm_cls.start_time, cs_cls_after.start_time)

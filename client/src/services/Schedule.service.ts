@@ -7,6 +7,7 @@ import type {
   CourseComponent,
   CreateAssignmentPayload,
   Department,
+  DepartmentLoadSubmission,
   GenerateSchedulePayload,
   GenerateScheduleResponse,
   GenerateFromPublishedPayload,
@@ -30,7 +31,7 @@ import type {
   TeacherListItem,
   AvailabilityWindow,
 } from '../types/Types';
-import { apiAllPages, apiBlob, apiFetch, apiJson } from './http';
+import { apiAllPages, apiBlob, apiFetch, apiJson, apiVoid } from './http';
 
 export type StudentScheduleParams = {
   section: string;
@@ -40,10 +41,15 @@ export type StudentScheduleParams = {
 const BASE_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
 
 class ScheduleService {
-  async getSchedules(teacherId?: number, departmentId?: number | null) {
+  async getSchedules(
+    teacherId?: number,
+    departmentId?: number | null,
+    scope?: 'department' | 'personal'
+  ) {
     const params = new URLSearchParams();
     if (teacherId) params.set('prof', String(teacherId));
     if (departmentId) params.set('department_id', String(departmentId));
+    if (scope) params.set('scope', scope);
     const query = params.toString() ? `?${params.toString()}` : '';
 
     const data: Schedule[] = await apiJson(
@@ -131,6 +137,13 @@ class ScheduleService {
     return data;
   }
 
+  async deleteTerm(id: number) {
+    await apiVoid(`${BASE_URL}/api/academics/terms/${id}/`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
   async getCourses(departmentId?: number, includeInactive?: boolean) {
     // /api/subjects/ is paginated; fetch all pages. An optional departmentId
     // scopes the list to subjects qualified by that department's professors.
@@ -164,9 +177,10 @@ class ScheduleService {
     return data;
   }
 
-  async getRooms(): Promise<Room[]> {
+  async getRooms(includeInactive?: boolean): Promise<Room[]> {
     // /api/rooms/ is paginated; fetch all pages.
-    const data: Room[] = await apiAllPages(`${BASE_URL}/api/rooms/`);
+    const query = includeInactive ? '?include_inactive=1' : '';
+    const data: Room[] = await apiAllPages(`${BASE_URL}/api/rooms/${query}`);
 
     return data;
   }
@@ -329,7 +343,7 @@ class ScheduleService {
         {
           order: 1,
           mode: payload.type,
-          duration_slots: durationByMode[payload.type],
+          duration_slots: payload.duration_slots ?? durationByMode[payload.type],
         },
       ],
     };
@@ -345,6 +359,61 @@ class ScheduleService {
       }
     );
 
+    return data;
+  }
+
+  async updateAssignment(
+    id: number,
+    payload: Partial<{
+      prof: number;
+      subject: number;
+      section: number;
+      term: number;
+      meetings: { order: number; mode: 'sync' | 'lab' | 'async'; duration_slots: number }[];
+    }>
+  ) {
+    const data: CourseAssignmentDetail = await apiJson(
+      `${BASE_URL}/api/assignments/${id}/`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    return data;
+  }
+
+  async deleteAssignment(id: number) {
+    await apiVoid(`${BASE_URL}/api/assignments/${id}/`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  async getDepartmentLoadSubmissions(termId?: number | null) {
+    const query = termId ? `?term=${encodeURIComponent(String(termId))}` : '';
+    const data: DepartmentLoadSubmission[] = await apiJson(
+      `${BASE_URL}/api/department-load-submissions/${query}`
+    );
+    return data;
+  }
+
+  async updateDepartmentLoadSubmissionStatus(
+    departmentId: number,
+    payload: {
+      term_id?: number | null;
+      action: 'submit' | 'reopen' | 'lock' | 'unlock';
+      notes?: string;
+    }
+  ) {
+    const data: DepartmentLoadSubmission = await apiJson(
+      `${BASE_URL}/api/department-load-submissions/${departmentId}/status/`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
     return data;
   }
 
@@ -415,7 +484,13 @@ class ScheduleService {
     }
   ): Promise<{
     committed: boolean;
-    summary: { creates: number; updates: number };
+    summary: {
+      creates: number;
+      updates: number;
+      skipped?: number;
+      curriculum_skipped_semester?: number;
+      curriculum_skipped_no_sections?: number;
+    };
     batch_id?: number;
     term_name?: string;
     auto_assign_summary?: AutoAssignResult | null;
@@ -423,7 +498,13 @@ class ScheduleService {
   }> {
     const data = await apiJson<{
       committed: boolean;
-      summary: { creates: number; updates: number };
+      summary: {
+      creates: number;
+      updates: number;
+      skipped?: number;
+      curriculum_skipped_semester?: number;
+      curriculum_skipped_no_sections?: number;
+    };
       batch_id?: number;
       term_name?: string;
       auto_assign_summary?: AutoAssignResult | null;
@@ -464,6 +545,15 @@ class ScheduleService {
       }
     );
     return data;
+  }
+
+  async deleteImportBatch(batchId: number) {
+    await apiFetch(`${BASE_URL}/api/imports/batches/${batchId}/`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    });
   }
 
   async generateSchedule(payload: GenerateSchedulePayload): Promise<GenerateScheduleResponse> {
@@ -536,9 +626,14 @@ class ScheduleService {
   async exportSchedule(params: {
     runId: number;
     format: string;
+    departmentId?: number | null;
   }): Promise<Blob> {
+    const query =
+      params.departmentId != null
+        ? `?department=${encodeURIComponent(String(params.departmentId))}`
+        : '';
     return apiBlob(
-      `${BASE_URL}/api/exports/schedules/${params.runId}.${params.format}`
+      `${BASE_URL}/api/exports/schedules/${params.runId}.${params.format}${query}`
     );
   }
 
@@ -585,6 +680,7 @@ class ScheduleService {
     department: number | null;
     building: string;
     room_type: string;
+    is_active: boolean;
   }>) {
     return apiJson(`${BASE_URL}/api/rooms/${id}/`, {
       method: 'PATCH',
@@ -594,7 +690,7 @@ class ScheduleService {
   }
 
   async deleteRoom(id: number) {
-    await apiFetch(`${BASE_URL}/api/rooms/${id}/`, {
+    await apiVoid(`${BASE_URL}/api/rooms/${id}/`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -605,6 +701,8 @@ class ScheduleService {
   async createSubject(payload: {
     code: string;
     title: string;
+    description?: string;
+    prerequisite_ids?: number[];
     units: number;
     lec_hours?: number;
     lab_hours?: number;
@@ -620,6 +718,8 @@ class ScheduleService {
   async updateSubject(id: number, payload: Partial<{
     code: string;
     title: string;
+    description: string;
+    prerequisite_ids: number[];
     units: number;
     lec_hours: number;
     lab_hours: number;
@@ -634,7 +734,7 @@ class ScheduleService {
   }
 
   async deleteSubject(id: number) {
-    await apiFetch(`${BASE_URL}/api/subjects/${id}/`, {
+    await apiVoid(`${BASE_URL}/api/subjects/${id}/`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -647,7 +747,7 @@ class ScheduleService {
     headcount: number;
     program?: string | null;
     year_level?: number | null;
-    term_id?: number | null;
+    term?: number | null;
   }) {
     return apiJson(`${BASE_URL}/api/sections/`, {
       method: 'POST',
@@ -672,7 +772,7 @@ class ScheduleService {
   }
 
   async deleteSection(id: number) {
-    await apiFetch(`${BASE_URL}/api/sections/${id}/`, {
+    await apiVoid(`${BASE_URL}/api/sections/${id}/`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -714,7 +814,7 @@ class ScheduleService {
   }
 
   async deleteProfessor(id: number) {
-    await apiFetch(`${BASE_URL}/api/profs/${id}/`, {
+    await apiVoid(`${BASE_URL}/api/profs/${id}/`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -754,7 +854,7 @@ class ScheduleService {
   }
 
   async deleteDepartment(id: number) {
-    await apiFetch(`${BASE_URL}/api/departments/${id}/`, {
+    await apiVoid(`${BASE_URL}/api/departments/${id}/`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -820,8 +920,11 @@ class ScheduleService {
 
   /* ---------- Section Subject Requirements ---------- */
 
-  async getSectionSubjects(sectionId?: number) {
-    const query = sectionId ? `?section=${sectionId}` : '';
+  async getSectionSubjects(sectionId?: number, includeInactive?: boolean) {
+    const params = new URLSearchParams();
+    if (sectionId) params.set('section', String(sectionId));
+    if (includeInactive) params.set('include_inactive', '1');
+    const query = params.toString() ? `?${params.toString()}` : '';
     const data: SectionSubject[] = await apiAllPages(
       `${BASE_URL}/api/section-subjects/${query}`
     );
@@ -844,8 +947,23 @@ class ScheduleService {
     return data;
   }
 
+  async updateSectionSubject(
+    id: number,
+    payload: Partial<{ is_active: boolean }>
+  ) {
+    const data: SectionSubject = await apiJson(
+      `${BASE_URL}/api/section-subjects/${id}/`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    return data;
+  }
+
   async deleteSectionSubject(id: number) {
-    await apiFetch(`${BASE_URL}/api/section-subjects/${id}/`, {
+    await apiVoid(`${BASE_URL}/api/section-subjects/${id}/`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
     });

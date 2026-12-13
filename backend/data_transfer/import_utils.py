@@ -53,14 +53,17 @@ REQUIRED_COLUMNS = {
     "Curriculum": ["program", "year_level", "semester", "subject_code"],
     "Assignments": ["professor_id", "subject_id", "section_id"],
     "Meetings": ["assignment_id", "order", "mode"],
-    "Availability": ["professor_id", "day", "start_time", "end_time"],
-    "BusyBlocks": ["professor_id", "day", "start_time", "end_time"],
+    # Availability/BusyBlocks rows need professor_id OR professor_email;
+    # professor_id may itself be a numeric id or an email. Enforced in
+    # _validate_rows.
+    "Availability": ["day", "start_time", "end_time"],
+    "BusyBlocks": ["day", "start_time", "end_time"],
 }
 
 OPTIONAL_COLUMNS = {
     "Departments": [],
     "Rooms": ["department_name", "department_id"],
-    "Subjects": ["units", "semester"],
+    "Subjects": ["units", "semester", "description", "prerequisites"],
     "Sections": ["program", "year_level"],
     "Professors": [
         "email",
@@ -83,8 +86,8 @@ OPTIONAL_COLUMNS = {
     "Curriculum": [],
     "Assignments": ["term_id"],
     "Meetings": ["duration_slots"],
-    "Availability": ["is_preferred"],
-    "BusyBlocks": [],
+    "Availability": ["professor_id", "is_preferred", "professor_email"],
+    "BusyBlocks": ["professor_id", "professor_email"],
 }
 
 ALL_COLUMNS = {k: REQUIRED_COLUMNS[k] + OPTIONAL_COLUMNS[k] for k in SHEET_MODELS}
@@ -166,6 +169,8 @@ TEMPLATE_COLUMN_GUIDE = {
         ("title", "Required", "Subject title (max 200 characters)."),
         ("units", "Optional", "Positive integer; defaults to 3."),
         ("semester", "Optional", "Semester offered: 1, 2, or 3 (Summer). Leave blank when the subject is offered in any semester."),
+        ("description", "Optional", "Course description text displayed in Master Data."),
+        ("prerequisites", "Optional", "Comma-separated prerequisite subject codes (e.g., 'CS 101, MATH 101'). Codes must exist in the database or on this Subjects sheet."),
     ],
     "Sections": [
         ("id", "Optional", "Integer primary key. Leave blank to create; type an existing id to update. An id that does not exist in the database is rejected for that row."),
@@ -313,16 +318,22 @@ _SEMESTER_ALIASES = {
     "1": 1,
     "1st": 1,
     "first": 1,
+    "first sem": 1,
+    "1st sem": 1,
     "first semester": 1,
     "1st semester": 1,
     "2": 2,
     "2nd": 2,
     "second": 2,
+    "second sem": 2,
+    "2nd sem": 2,
     "second semester": 2,
     "2nd semester": 2,
     "3": 3,
     "3rd": 3,
     "third": 3,
+    "third sem": 3,
+    "3rd sem": 3,
     "summer": 3,
     "summer semester": 3,
 }
@@ -333,6 +344,16 @@ def parse_semester(value: Any) -> int | None:
     if value is None or str(value).strip() == "":
         return None
     return _SEMESTER_ALIASES.get(str(value).strip().lower())
+
+
+def parse_prerequisite_codes(value: Any) -> list[str]:
+    """Split a comma-separated prerequisites cell into trimmed subject codes."""
+    if value is None:
+        return []
+    text = str(value).strip()
+    if not text:
+        return []
+    return [part.strip() for part in text.split(",") if part.strip()]
 
 
 def year_level_from_name(name: Any) -> int | None:
@@ -349,6 +370,17 @@ def parse_bool(value: Any) -> bool | None:
     if isinstance(value, str):
         return value.strip().lower() in ("true", "1", "yes", "y", "t")
     return bool(value)
+
+
+def _professor_ref(row: dict) -> str:
+    """Raw professor reference from an Availability/BusyBlocks row.
+
+    ``professor_id`` may be a numeric id or an email; ``professor_email`` is
+    the explicit alternative column.
+    """
+    return str(
+        row.get("professor_id") or row.get("professor_email") or ""
+    ).strip()
 
 
 def parse_mode(value: Any) -> str | None:
@@ -728,6 +760,17 @@ class ImportProcessor:
                             "Professors row requires 'email' (or legacy 'user_id')",
                         )
                     )
+                if sheet_name in ("Availability", "BusyBlocks") and not _professor_ref(row):
+                    result.valid = False
+                    result.errors.append(
+                        ImportError(
+                            sheet_name,
+                            row_num,
+                            "professor_id",
+                            f"{sheet_name} row requires 'professor_id' "
+                            "(numeric id or email) or 'professor_email'",
+                        )
+                    )
                 for col, val in row.items():
                     if col == "_row_num" or col not in all_cols:
                         continue
@@ -735,16 +778,16 @@ class ImportProcessor:
                         ival = parse_int(val)
                         if ival is None or ival <= 0:
                             result.valid = False
-                            result.errors.append(ImportError(sheet_name, row_num, col, "Capacity must be positive integer"))
+                            result.errors.append(ImportError(sheet_name, row_num, col, "Capacity must be a positive integer (e.g., 40)."))
                     elif sheet_name == "Subjects" and col == "units":
                         if val is not None and str(val).strip() != "":
                             ival = parse_int(val)
                             if ival is None:
                                 result.valid = False
-                                result.errors.append(ImportError(sheet_name, row_num, col, "Units must be an integer"))
+                                result.errors.append(ImportError(sheet_name, row_num, col, "Units must be a whole number (e.g., 3)."))
                             elif ival <= 0:
                                 result.valid = False
-                                result.errors.append(ImportError(sheet_name, row_num, col, "Units must be positive integer"))
+                                result.errors.append(ImportError(sheet_name, row_num, col, "Units must be a positive integer (e.g., 3)."))
                     elif sheet_name == "Subjects" and col == "semester":
                         if (
                             val is not None
@@ -757,14 +800,14 @@ class ImportProcessor:
                                     sheet_name,
                                     row_num,
                                     col,
-                                    f"Invalid semester '{val}'. Use 1, 2, or Summer.",
+                                    f"Invalid semester '{val}'. Use 1, 2, or 3 (Summer), or leave blank for any semester.",
                                 )
                             )
                     elif sheet_name == "Sections" and col == "headcount":
                         ival = parse_int(val)
                         if ival is None or ival <= 0:
                             result.valid = False
-                            result.errors.append(ImportError(sheet_name, row_num, col, "Headcount must be positive integer"))
+                            result.errors.append(ImportError(sheet_name, row_num, col, "Headcount must be a positive integer (e.g., 35)."))
                     elif sheet_name == "Sections" and col == "year_level":
                         if val is not None and str(val).strip() != "":
                             ival = parse_int(val)
@@ -830,7 +873,7 @@ class ImportProcessor:
                     elif sheet_name in ("Availability", "BusyBlocks") and col == "is_preferred":
                         if parse_bool(val) is None:
                             result.valid = False
-                            result.errors.append(ImportError(sheet_name, row_num, col, "Must be true/false"))
+                            result.errors.append(ImportError(sheet_name, row_num, col, f"Invalid boolean value '{val}'. Use true/false or yes/no."))
                     elif sheet_name == "Professors" and col == "email":
                         sval = normalize_email(str(val) if val is not None else "")
                         if sval:
@@ -855,10 +898,10 @@ class ImportProcessor:
                             ival = parse_int(val)
                             if ival is None:
                                 result.valid = False
-                                result.errors.append(ImportError(sheet_name, row_num, col, "Must be an integer"))
+                                result.errors.append(ImportError(sheet_name, row_num, col, "Must be a whole number (integer)."))
                             elif ival < 1:
                                 result.valid = False
-                                result.errors.append(ImportError(sheet_name, row_num, col, "Must be positive integer"))
+                                result.errors.append(ImportError(sheet_name, row_num, col, "Must be a positive integer (at least 1)."))
                     elif sheet_name == "Sections" and col == "program":
                         sval = str(val).strip() if val is not None else ""
                         if len(sval) > 20:
@@ -1129,6 +1172,43 @@ class ImportProcessor:
                         )
                     )
 
+        # Validate Subject prerequisites (comma-separated subject codes).
+        if parsed_data.get("Subjects"):
+            known_subject_codes = {
+                str(r.get("code") or "").strip().casefold()
+                for r in parsed_data.get("Subjects", [])
+                if str(r.get("code") or "").strip()
+            } | {
+                c.strip().casefold()
+                for c in Subject.objects.values_list("code", flat=True)
+            }
+            for row in parsed_data.get("Subjects", []):
+                row_num = row.get("_row_num", 0)
+                row_code = str(row.get("code") or "").strip()
+                row_key = row_code.casefold()
+                for prereq_code in parse_prerequisite_codes(row.get("prerequisites")):
+                    prereq_key = prereq_code.casefold()
+                    if row_key and prereq_key == row_key:
+                        result.valid = False
+                        result.errors.append(
+                            ImportError(
+                                "Subjects",
+                                row_num,
+                                "prerequisites",
+                                f"Subject '{row_code}' cannot list itself as a prerequisite. Remove '{prereq_code}' from the prerequisites cell.",
+                            )
+                        )
+                    elif prereq_key not in known_subject_codes:
+                        result.valid = False
+                        result.errors.append(
+                            ImportError(
+                                "Subjects",
+                                row_num,
+                                "prerequisites",
+                                f"Unknown prerequisite subject code '{prereq_code}'. Add '{prereq_code}' to the Subjects sheet or verify the code spelling.",
+                            )
+                        )
+
         # Resolve Rooms/Professors department references once, before the
         # preference check needs to know whether a workbook professor has one.
         for sheet_name in ("Rooms", "Professors"):
@@ -1274,17 +1354,52 @@ class ImportProcessor:
                     result.errors.append(ImportError("Meetings", row.get("_row_num", 0), "order", f"Duplicate order {order} for assignment {aid}"))
                 assignment_keys.add((aid, order))
 
-        for row in parsed_data.get("Availability", []):
-            pid = row.get("professor_id")
-            if pid and pid not in prof_ids:
-                result.valid = False
-                result.errors.append(ImportError("Availability", row.get("_row_num", 0), "professor_id", f"Professor {pid} not found"))
-
-        for row in parsed_data.get("BusyBlocks", []):
-            pid = row.get("professor_id")
-            if pid and pid not in prof_ids:
-                result.valid = False
-                result.errors.append(ImportError("BusyBlocks", row.get("_row_num", 0), "professor_id", f"Professor {pid} not found"))
+        # Availability/BusyBlocks reference professors by numeric id (existing
+        # DB id or this workbook's Professors.id) or by email. Email lets
+        # workbooks that leave Professors.id blank still attach windows.
+        if parsed_data.get("Availability") or parsed_data.get("BusyBlocks"):
+            workbook_prof_ids = {
+                parse_int(r.get("id"))
+                for r in parsed_data.get("Professors", [])
+                if parse_int(r.get("id")) is not None
+            }
+            workbook_prof_emails = {
+                normalize_email(str(r.get("email") or ""))
+                for r in parsed_data.get("Professors", [])
+            } - {""}
+            db_prof_ids = set(
+                Professors.objects.values_list("id", flat=True)
+            )
+            db_prof_emails = {
+                normalize_email(email)
+                for email in Professors.objects.filter(
+                    user__email__isnull=False
+                ).values_list("user__email", flat=True)
+            } - {""}
+            for sheet_name in ("Availability", "BusyBlocks"):
+                for row in parsed_data.get(sheet_name, []):
+                    ref = _professor_ref(row)
+                    if not ref:
+                        continue
+                    pid = parse_int(ref)
+                    if pid is not None:
+                        found = pid in workbook_prof_ids or pid in db_prof_ids
+                    else:
+                        email = normalize_email(ref)
+                        found = bool(email) and (
+                            email in workbook_prof_emails
+                            or email in db_prof_emails
+                        )
+                    if not found:
+                        result.valid = False
+                        result.errors.append(
+                            ImportError(
+                                sheet_name,
+                                row.get("_row_num", 0),
+                                "professor_id",
+                                f"Professor {ref} not found",
+                            )
+                        )
 
         curriculum_rows = parsed_data.get("Curriculum", [])
         if curriculum_rows:
@@ -1418,15 +1533,15 @@ class ImportProcessor:
         display_fields = {
             "Departments": ["name"],
             "Rooms": ["name", "capacity", "department_name", "department_id"],
-            "Subjects": ["code", "title", "units", "semester"],
+            "Subjects": ["code", "title", "units", "semester", "description", "prerequisites"],
             "Sections": ["name", "headcount", "program", "year_level", "term_id"],
             "Professors": ["email", "first_name", "last_name", "department_name", "department_id", "max_hours"],
             "ProfessorPreferences": ["professor_email", "subject_code", "priority", "days", "start_time", "end_time", "mode"],
             "Curriculum": ["program", "year_level", "semester", "subject_code"],
             "Assignments": ["professor_id", "subject_id", "section_id", "term_id"],
             "Meetings": ["assignment_id", "order", "mode", "duration_slots"],
-            "Availability": ["professor_id", "day", "start_time", "end_time", "is_preferred"],
-            "BusyBlocks": ["professor_id", "day", "start_time", "end_time"],
+            "Availability": ["professor_id", "professor_email", "day", "start_time", "end_time", "is_preferred"],
+            "BusyBlocks": ["professor_id", "professor_email", "day", "start_time", "end_time"],
         }
 
         result.preview_items = {}
@@ -1814,7 +1929,17 @@ class ImportProcessor:
     ) -> CommitResult:
         cached = cache.get(f"import_preview_{preview_token}")
         if not cached:
-            return CommitResult(committed=False, errors=[{"message": "Preview token expired or invalid"}])
+            return CommitResult(
+                committed=False,
+                errors=[
+                    {
+                        "message": (
+                            "Preview session expired or invalid. Please re-upload "
+                            "and preview the file before committing."
+                        )
+                    }
+                ],
+            )
 
         # New cache shape: {"rows": ..., "error_keys": [...], "filename": ...}.
         # Tolerate the old bare-dict shape defensively (e.g. tokens cached
@@ -1947,6 +2072,7 @@ class ImportProcessor:
                         result.summary["updates"] += 1
 
                 # Subjects. Natural key: unique code (case-insensitive).
+                pending_prereqs = []
                 for row in parsed_data.get("Subjects", []):
                     row = self._with_natural_pk(
                         Subject, "code", row.get("code"), row
@@ -1959,6 +2085,9 @@ class ImportProcessor:
                     semester = parse_semester(row.get("semester"))
                     if semester is not None:
                         subject_defaults["semester"] = semester
+                    raw_desc = row.get("description")
+                    if raw_desc is not None and str(raw_desc).strip() != "":
+                        subject_defaults["description"] = str(raw_desc).strip()
                     obj, created = self._upsert(
                         manifest,
                         Subject,
@@ -1970,10 +2099,41 @@ class ImportProcessor:
                     if obj.lec_hours == 0 and obj.lab_hours == 0:
                         obj.lec_hours = obj.units or 1
                         obj.save(update_fields=["lec_hours"])
+                    if "prerequisites" in row and row.get("prerequisites") not in (None, ""):
+                        pending_prereqs.append((obj, row))
                     if created:
                         result.summary["creates"] += 1
                     else:
                         result.summary["updates"] += 1
+
+                if pending_prereqs:
+                    subjects_by_code = {
+                        s.code.strip().casefold(): s for s in Subject.objects.all()
+                    }
+                    for obj, row in pending_prereqs:
+                        prereq_codes = parse_prerequisite_codes(row.get("prerequisites"))
+                        prereq_objs = []
+                        for pcode in prereq_codes:
+                            target_subj = subjects_by_code.get(pcode.casefold())
+                            if target_subj is None:
+                                raise ValueError(
+                                    f"Unknown prerequisite subject code '{pcode}' for subject '{obj.code}'."
+                                )
+                            if target_subj.pk == obj.pk:
+                                raise ValueError(
+                                    f"Subject '{obj.code}' cannot list itself as a prerequisite."
+                                )
+                            if target_subj not in prereq_objs:
+                                prereq_objs.append(target_subj)
+                        manifest.setdefault("prereqs", []).append(
+                            {
+                                "pk": obj.pk,
+                                "before": list(
+                                    obj.prerequisites.values_list("id", flat=True)
+                                ),
+                            }
+                        )
+                        obj.prerequisites.set(prereq_objs)
 
                 # Sections. Natural key: unique name (case-insensitive).
                 for row in parsed_data.get("Sections", []):
@@ -2020,6 +2180,10 @@ class ImportProcessor:
                             parse_semester(row.get("semester"))
                             != resolved_term.semester
                         ):
+                            result.summary["curriculum_skipped_semester"] = (
+                                result.summary.get("curriculum_skipped_semester", 0)
+                                + 1
+                            )
                             continue
                         code = str(row.get("subject_code") or "").strip()
                         subject = Subject.objects.filter(
@@ -2043,6 +2207,12 @@ class ImportProcessor:
                             # year-level backfill plus a re-import fills these.
                             result.summary["skipped"] = (
                                 result.summary.get("skipped", 0) + 1
+                            )
+                            result.summary["curriculum_skipped_no_sections"] = (
+                                result.summary.get(
+                                    "curriculum_skipped_no_sections", 0
+                                )
+                                + 1
                             )
                             continue
                         for section in sections:
@@ -2322,13 +2492,26 @@ class ImportProcessor:
                     else:
                         result.summary["updates"] += 1
 
-                # Availability
+                # Availability (professor_id may be a numeric id or an email;
+                # professor_email is the explicit alternative column).
                 for row in parsed_data.get("Availability", []):
+                    ref = _professor_ref(row)
+                    prof_id = parse_int(ref)
+                    if prof_id is None:
+                        prof_id = (
+                            Professors.objects.filter(
+                                user__email__iexact=normalize_email(ref)
+                            )
+                            .values_list("id", flat=True)
+                            .first()
+                        )
+                    if prof_id is None:
+                        raise ValueError(f"Professor '{ref}' not found")
                     obj, created = self._upsert(
                         manifest,
                         AvailabilityWindow,
                         {
-                            "prof_id": parse_int(row["professor_id"]),
+                            "prof_id": prof_id,
                             "day": parse_day(row["day"]),
                             "start_time": parse_time(row["start_time"]),
                             "end_time": parse_time(row["end_time"]),
@@ -2342,13 +2525,25 @@ class ImportProcessor:
                     else:
                         result.summary["updates"] += 1
 
-                # BusyBlocks
+                # BusyBlocks (same id-or-email professor reference rule).
                 for row in parsed_data.get("BusyBlocks", []):
+                    ref = _professor_ref(row)
+                    prof_id = parse_int(ref)
+                    if prof_id is None:
+                        prof_id = (
+                            Professors.objects.filter(
+                                user__email__iexact=normalize_email(ref)
+                            )
+                            .values_list("id", flat=True)
+                            .first()
+                        )
+                    if prof_id is None:
+                        raise ValueError(f"Professor '{ref}' not found")
                     obj, created = self._upsert(
                         manifest,
                         BusyBlock,
                         {
-                            "prof_id": parse_int(row["professor_id"]),
+                            "prof_id": prof_id,
                             "day": parse_day(row["day"]),
                             "start_time": parse_time(row["start_time"]),
                             "end_time": parse_time(row["end_time"]),
@@ -2403,8 +2598,16 @@ class ImportProcessor:
             return result
 
         except Exception as e:
+            from django.db import IntegrityError
+
             result.committed = False
-            result.errors.append({"message": str(e)})
+            msg = str(e)
+            if isinstance(e, IntegrityError):
+                msg = (
+                    "Could not commit import because a duplicate or invalid reference "
+                    f"violates a database rule ({e}). Fix the conflicting row and preview again."
+                )
+            result.errors.append({"message": msg})
             return result
 
     @staticmethod
@@ -2454,6 +2657,13 @@ class ImportProcessor:
                 )
 
         with transaction.atomic():
+            # Restore prior prerequisite M2M links before deleting/reverting subjects.
+            from catalog.models import Subject
+
+            for entry in reversed(manifest.get("prereqs", [])):
+                subj = Subject.objects.filter(pk=entry["pk"]).first()
+                if subj is not None:
+                    subj.prerequisites.set(entry.get("before", []))
             # Reverse-dependency order: later-created rows are deleted first.
             for entry in reversed(manifest.get("created", [])):
                 model = apps.get_model(entry["model"])

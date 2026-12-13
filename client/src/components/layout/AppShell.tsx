@@ -242,7 +242,7 @@ export function AppShell({
           </div>
         </aside>
 
-        <div className='flex min-w-0 flex-1 flex-col'>
+        <div className='flex min-w-0 flex-1 flex-col overflow-x-hidden'>
           <header className='sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface/95 px-4 backdrop-blur sm:px-6 lg:h-16 lg:px-8'>
             <div className='flex min-w-0 items-center gap-2'>
               <button

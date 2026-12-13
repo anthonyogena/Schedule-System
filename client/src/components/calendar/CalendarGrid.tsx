@@ -1,6 +1,7 @@
 // components/calendar/CalendarGrid.tsx
-import { useState } from 'react';
-import { DAYS, gridRowsForRange, timeToHour } from '../../utils/timeMapping';
+import { useMemo, useState } from 'react';
+import { DAYS, gridRowsForRange } from '../../utils/timeMapping';
+import { assignOverlapLanes } from '../../utils/timetableLayout';
 import { EventCard } from './EventCard';
 import { ClassDetailModal } from './ClassDetailModal';
 import type { PublicClass } from '../../types/Types';
@@ -17,12 +18,24 @@ interface CalendarGridProps {
 export function CalendarGrid({ classes, viewBySection }: CalendarGridProps) {
   const hourLabels = Array.from({ length: ROW_COUNT }, (_, i) => START_HOUR + i);
   const [selectedClass, setSelectedClass] = useState<PublicClass | null>(null);
+  const overlapLanes = useMemo(
+    () =>
+      assignOverlapLanes(
+        classes.map((cls) => ({
+          cls,
+          day: Math.max(0, DAYS.indexOf(cls.day_name as (typeof DAYS)[number])),
+          start_time: cls.start_time,
+          end_time: cls.end_time,
+        }))
+      ),
+    [classes]
+  );
 
   return (
-    <div className='w-full overflow-x-auto overflow-y-auto visible-scrollbar max-h-[calc(100vh-24rem)]'>
-      <div className='w-full'>
+    <div className='w-full overflow-x-auto rounded-xl border border-border bg-surface'>
+      <div className='w-full min-w-[680px]'>
         <div
-          className='grid w-full gap-px rounded-card border border-border bg-surface'
+          className='grid w-full gap-px bg-surface'
           style={{
             gridTemplateColumns: '2.25rem repeat(6, minmax(0, 1fr))',
             gridTemplateRows: `2.5rem repeat(${ROW_COUNT}, 64px)`,
@@ -54,24 +67,22 @@ export function CalendarGrid({ classes, viewBySection }: CalendarGridProps) {
           ))}
 
           {/* Event blocks: direct grid children with proper gridRow spanning */}
-          {classes.map((cls: PublicClass) => {
-            const dayIdx = DAYS.indexOf(cls.day_name as (typeof DAYS)[number]);
-            const dayColumn = dayIdx + 2; // day column starts at grid column 2
-            const startHour = timeToHour(cls.start_time);
+          {Array.from(overlapLanes.entries()).map(([slot, laneInfo]) => {
+            const cls = slot.cls;
+            const dayColumn = slot.day + 2; // day column starts at grid column 2
             const { gridRowStart, gridRowEnd } = gridRowsForRange(
               cls.start_time,
               cls.end_time
             );
 
-            // For overlapping events at the same day and start hour, split column width
-            const cellClasses = classes.filter(
-              c => c.day_name === cls.day_name && timeToHour(c.start_time) === startHour
-            );
-            const clsIdx = cellClasses.indexOf(cls);
-            const blockCount = cellClasses.length;
-
-            const width = viewBySection ? '100%' : `${100 / blockCount}%`;
-            const left = viewBySection ? '0%' : `${(100 / blockCount) * clsIdx}%`;
+            const width =
+              viewBySection || laneInfo.laneCount <= 1
+                ? '100%'
+                : `${100 / laneInfo.laneCount}%`;
+            const left =
+              viewBySection || laneInfo.laneCount <= 1
+                ? '0%'
+                : `${(100 / laneInfo.laneCount) * laneInfo.lane}%`;
 
             return (
               <EventCard

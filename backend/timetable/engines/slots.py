@@ -14,6 +14,12 @@ from .scenario import (
 )
 
 
+def is_async_meeting(meeting: Meeting) -> bool:
+    """True when a meeting runs asynchronously online without a physical room."""
+    mode = (meeting.mode or "").casefold()
+    return mode in ("async", "asynchronous")
+
+
 def minutes(scenario: Scenario, slots: int) -> int:
     return slots * scenario.slot_minutes
 
@@ -57,7 +63,10 @@ def _daily_used(scenario: Scenario, placed: Dict[int, Placement]) -> Dict[Tuple[
 
 
 def legal_time_slots(
-    scenario: Scenario, meeting: Meeting, placed: Dict[int, Placement]
+    scenario: Scenario,
+    meeting: Meeting,
+    placed: Dict[int, Placement],
+    ignore_caps: bool = False,
 ) -> List[Tuple[int, int]]:
     """Return every (day, start_minute) where this meeting fits the time rules.
 
@@ -65,6 +74,9 @@ def legal_time_slots(
     and the prof's consecutive-hours cap. It deliberately ignores
     prof/section/room overlap, which the engines handle separately so each
     algorithm can make its own conflict decisions.
+
+    ``ignore_caps`` skips the daily/consecutive caps so the Resolve flow can
+    offer "near-valid" slots that the registrar may accept explicitly.
     """
     windows = _windows_by_prof_day(scenario)
     busy = _busy_by_prof_day(scenario)
@@ -78,15 +90,16 @@ def legal_time_slots(
     occupied: Dict[int, set] = defaultdict(set)
     for placement in placed.values():
         other = meeting_map[placement.meeting_id]
-        if other.prof_id != meeting.prof_id:
+        if other.prof_id != meeting.prof_id or is_async_meeting(other):
             continue
         day_start = scenario.day_ranges[placement.day][0]
         first = (placement.start - day_start) // scenario.slot_minutes
         occupied[placement.day].update(range(first, first + other.duration_slots))
 
+    meeting_is_async = is_async_meeting(meeting)
     results = []
     for day, (day_start, day_end) in scenario.day_ranges.items():
-        if used[(meeting.prof_id, day)] + duration > max_hours * 60:
+        if not ignore_caps and used[(meeting.prof_id, day)] + duration > max_hours * 60:
             continue
 
         start = day_start
@@ -101,21 +114,78 @@ def legal_time_slots(
                 start += scenario.slot_minutes
                 continue
 
-            first = (start - day_start) // scenario.slot_minutes
-            left = first - 1
-            while left in occupied[day]:
-                left -= 1
-            right = first + meeting.duration_slots
-            while right in occupied[day]:
-                right += 1
-            if (right - left - 1) * scenario.slot_minutes > max_consecutive * 60:
-                start += scenario.slot_minutes
-                continue
+            if not ignore_caps and not meeting_is_async:
+                first = (start - day_start) // scenario.slot_minutes
+                left = first - 1
+                while left in occupied[day]:
+                    left -= 1
+                right = first + meeting.duration_slots
+                while right in occupied[day]:
+                    right += 1
+                if (
+                    (right - left - 1) * scenario.slot_minutes
+                    > max_consecutive * 60
+                ):
+                    start += scenario.slot_minutes
+                    continue
 
             results.append((day, start))
             start += scenario.slot_minutes
 
     return results
+
+
+def cap_breaches(
+    scenario: Scenario,
+    placed: Dict[int, Placement],
+    meeting: Meeting,
+    day: int,
+    start: int,
+) -> List[str]:
+    """Labels for the soft caps this placement would exceed, if any.
+
+    Used by the Resolve modal so an intentional override is clearly labelled.
+    """
+    labels: List[str] = []
+    raw_name = (meeting.prof_label or "").strip()
+    if raw_name.startswith("demo_"):
+        raw_name = raw_name[len("demo_"):]
+    prof_display = f"Prof. {raw_name}" if raw_name else "Unassigned professor"
+    duration = minutes(scenario, meeting.duration_slots)
+    day_start = scenario.day_ranges[day][0]
+    used = _daily_used(scenario, placed)
+
+    if (
+        used[(meeting.prof_id, day)] + duration
+        > scenario.max_daily_hours(meeting.prof_id) * 60
+    ):
+        labels.append(f"{prof_display} — exceeds daily hour limit")
+
+    meeting_map = scenario.meeting_map()
+    occupied: set[int] = set()
+    for placement in placed.values():
+        if placement.day != day:
+            continue
+        other = meeting_map[placement.meeting_id]
+        if other.prof_id != meeting.prof_id:
+            continue
+        first = (placement.start - day_start) // scenario.slot_minutes
+        occupied.update(range(first, first + other.duration_slots))
+
+    first = (start - day_start) // scenario.slot_minutes
+    occupied.update(range(first, first + meeting.duration_slots))
+    run_start = first
+    while run_start - 1 in occupied:
+        run_start -= 1
+    run_end = first
+    while run_end in occupied:
+        run_end += 1
+    if (run_end - run_start) * scenario.slot_minutes > (
+        scenario.max_consecutive(meeting.prof_id) * 60
+    ):
+        labels.append(f"{prof_display} — exceeds consecutive hours")
+
+    return labels
 
 
 def department_ok(scenario: Scenario, meeting: Meeting, room: RoomRef) -> bool:
@@ -190,12 +260,16 @@ def is_time_free(
     day: int,
     start: int,
 ) -> bool:
+    if is_async_meeting(meeting):
+        return True
     duration = minutes(scenario, meeting.duration_slots)
     meeting_map = scenario.meeting_map()
     for placement in placed.values():
         if placement.day != day:
             continue
         other = meeting_map[placement.meeting_id]
+        if is_async_meeting(other):
+            continue
         other_duration = minutes(scenario, other.duration_slots)
         if not overlaps(
             start, start + duration, placement.start, placement.start + other_duration

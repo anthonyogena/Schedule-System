@@ -13,12 +13,16 @@ import {
   FileSpreadsheet,
   History,
   Loader2,
+  Lock,
   RotateCcw,
   Sparkles,
+  Unlock,
   UploadCloud,
   X,
 } from 'lucide-react';
 import {
+  useDepartmentLoadSubmissions,
+  useDepartments,
   useImportBatches,
   useImportCommit,
   useImportPreview,
@@ -26,16 +30,16 @@ import {
   useRollbackImportBatch,
   useRunConflicts,
   useTerms,
+  useUpdateDepartmentLoadSubmissionStatus,
 } from '../../hooks/Schedule.hooks';
 import {
   useGenerateSchedule,
   usePublishRun,
-  useResolveUnplaced,
-  useUnplacedOptions,
 } from '../../hooks/GenerateManagement.hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import { useMe } from '../../hooks/useAuth';
 import { useToast } from '../../hooks/useToast';
+import { DesktopRecommendedBanner } from '../../components/shared/DesktopRecommendedBanner';
 import {
   Alert,
   Badge,
@@ -49,7 +53,6 @@ import {
   EmptyState,
   IconButton,
   LinkButton,
-  Modal,
   PageHeader,
   SegmentedControl,
   SelectField,
@@ -62,6 +65,12 @@ import {
   TR,
 } from '../../components/ui';
 import { cn } from '../../lib/cn';
+import { apiErrorMessage } from '../../services/http';
+import { ResolveUnplacedModal } from '../../components/registrar/ResolveUnplacedModal';
+import {
+  rememberImportBatch,
+  recentImportBatchId,
+} from '../../services/recentImport';
 import type {
   AutoAssignResult,
   GenerateSchedulePayload,
@@ -70,7 +79,6 @@ import type {
   ImportPreviewItem,
   ImportPreviewResponse,
   UnplacedMeeting,
-  UnplacedOption,
 } from '../../types/Types';
 
 const ALLOWED_EXTENSIONS = ['.xlsx', '.xls', '.csv'];
@@ -138,6 +146,15 @@ function formatRuntime(runtimeMs: number) {
     return `${(runtimeMs / 1000).toFixed(2)} s`;
   }
   return `${Math.round(runtimeMs)} ms`;
+}
+
+// The engine appends every unplaced meeting label to one violation string.
+// Collapse it to a count so the alert stays readable; details live below.
+function formatViolation(violation: string) {
+  const match = violation.match(/^(\d+) meeting\(s\) not placed/);
+  return match
+    ? `${match[1]} meeting(s) not placed — see the Unplaced meetings list below.`
+    : violation;
 }
 
 function downloadBlob(blob: Blob, filename: string) {
@@ -247,6 +264,8 @@ export default function RegistrarScheduleManagementPage() {
   const generateSchedule = useGenerateSchedule();
   const publishRun = usePublishRun();
   const { data: terms } = useTerms();
+  const { data: departments } = useDepartments();
+  const updateLoadSubmission = useUpdateDepartmentLoadSubmissionStatus();
   const queryClient = useQueryClient();
   const { data: me } = useMe();
   const toast = useToast();
@@ -254,6 +273,11 @@ export default function RegistrarScheduleManagementPage() {
   const { data: importBatches, isLoading: batchesLoading } = useImportBatches({
     enabled: isRegistrar,
   });
+  // The inline card only shows the spreadsheet committed in this browser session.
+  const recentBatchId = me?.id ? recentImportBatchId(me.id) : null;
+  const recentBatches = (importBatches ?? []).filter(
+    (batch) => batch.id === recentBatchId
+  );
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
@@ -268,9 +292,10 @@ export default function RegistrarScheduleManagementPage() {
     message: string;
     termName?: string;
     autoAssignSummary?: AutoAssignResult | null;
+    curriculumSkipped?: { semester: number; noSections: number };
   } | null>(null);
   const [importTermId, setImportTermId] = useState<number | null>(null);
-  const [importAutoAssign, setImportAutoAssign] = useState(false);
+
   const activeImportTermId =
     (terms ?? []).find((term) => term.is_active)?.id ??
     (terms ?? [])[0]?.id ??
@@ -295,8 +320,18 @@ export default function RegistrarScheduleManagementPage() {
   >('greedy');
   const [timeLimitS, setTimeLimitS] = useState<number | null>(30);
   const [selectedTermId, setSelectedTermId] = useState<number | null>(null);
+  const [selectedDepartmentId, setSelectedDepartmentId] = useState<number | null>(null);
+  const [selectedImportBatchId, setSelectedImportBatchId] = useState<
+    number | null
+  >(null);
+
+  const activeGenerateTermId =
+    selectedTermId ?? (terms ?? []).find((t) => t.is_active)?.id ?? null;
+  const { data: loadSubmissions, isLoading: loadSubmissionsLoading } =
+    useDepartmentLoadSubmissions(activeGenerateTermId);
 
   const [isGenerating, setIsGenerating] = useState(false);
+  const [generateAutoAssign, setGenerateAutoAssign] = useState(true);
   const [generateResult, setGenerateResult] =
     useState<GenerateScheduleResponse | null>(null);
   const [generateError, setGenerateError] = useState<string | null>(null);
@@ -304,17 +339,9 @@ export default function RegistrarScheduleManagementPage() {
   const [published, setPublished] = useState(false);
   const [resolvingMeeting, setResolvingMeeting] =
     useState<UnplacedMeeting | null>(null);
-  const [selectedOption, setSelectedOption] =
-    useState<UnplacedOption | null>(null);
-  const [allowGeneral, setAllowGeneral] = useState(false);
+  const [showAllUnplaced, setShowAllUnplaced] = useState(false);
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
 
-  const resolveUnplaced = useResolveUnplaced();
-  const unplacedOptions = useUnplacedOptions(
-    generateResult?.run_id,
-    resolvingMeeting?.meeting_id ?? null,
-    allowGeneral
-  );
   const { data: conflictDetails, isPending: conflictsPending } =
     useRunConflicts(generateResult?.run_id);
   const conflictBuckets = (conflictDetails ?? {}) as Record<string, unknown[]>;
@@ -471,7 +498,6 @@ export default function RegistrarScheduleManagementPage() {
         previewToken: previewResult?.preview_token ?? '',
         selectedKeys: Array.from(selectedImportKeys),
         termId: effectiveImportTermId,
-        autoAssign: importAutoAssign,
       },
       {
         onSuccess: (data) => {
@@ -488,7 +514,14 @@ export default function RegistrarScheduleManagementPage() {
                   } updated.`,
             termName: data.term_name,
             autoAssignSummary: data.auto_assign_summary,
+            curriculumSkipped: {
+              semester: data.summary.curriculum_skipped_semester ?? 0,
+              noSections: data.summary.curriculum_skipped_no_sections ?? 0,
+            },
           });
+          if (data.batch_id && me?.id) {
+            rememberImportBatch(me.id, data.batch_id);
+          }
           queryClient.invalidateQueries({ queryKey: ['import-batches'] });
           queryClient.invalidateQueries({ queryKey: ['all-assignments'] });
           queryClient.invalidateQueries({
@@ -553,14 +586,22 @@ export default function RegistrarScheduleManagementPage() {
     setGenerateResult(null);
     setPublished(false);
     setElapsedSeconds(0);
+    setShowAllUnplaced(false);
     setIsGenerating(true);
 
     const payload: GenerateSchedulePayload = {
       algorithm,
+      auto_assign: generateAutoAssign,
       ...(timeLimitS !== null && timeLimitS > 0
         ? { time_limit_s: timeLimitS }
         : {}),
       ...(effectiveTermId !== null ? { term_id: effectiveTermId } : {}),
+      ...(selectedDepartmentId !== null
+        ? { department_id: selectedDepartmentId }
+        : {}),
+      ...(selectedImportBatchId !== null
+        ? { import_batch_id: selectedImportBatchId }
+        : {}),
     };
 
     generateSchedule.mutate(payload, {
@@ -593,47 +634,32 @@ export default function RegistrarScheduleManagementPage() {
     );
   };
 
-  const handleResolveUnplaced = () => {
-    if (!generateResult?.run_id || !resolvingMeeting || !selectedOption) return;
-    resolveUnplaced.mutate(
-      {
-        runId: generateResult.run_id,
-        meetingId: resolvingMeeting.meeting_id,
+  const handleToggleDepartmentLock = async (
+    departmentId: number,
+    departmentName: string,
+    currentlyLocked: boolean
+  ) => {
+    try {
+      await updateLoadSubmission.mutateAsync({
+        departmentId,
         payload: {
-          day: selectedOption.day,
-          start_time: selectedOption.start_time,
-          room_id: selectedOption.room_id,
-          allow_general: allowGeneral,
+          term_id: activeGenerateTermId,
+          action: currentlyLocked ? 'unlock' : 'lock',
         },
-      },
-      {
-        onSuccess: (data) => {
-          setGenerateResult((current) => {
-            if (!current) return current;
-            const remaining = data.unplaced;
-            const otherViolations = current.violations.filter(
-              (violation) => !violation.toLowerCase().includes('not placed')
-            );
-            const violations = remaining.length
-              ? [
-                  ...otherViolations,
-                  `${remaining.length} meeting(s) not placed`,
-                ]
-              : otherViolations;
-            return {
-              ...current,
-              unplaced: remaining,
-              violations,
-              feasible:
-                remaining.length === 0 && otherViolations.length === 0,
-            };
-          });
-          setResolvingMeeting(null);
-          setSelectedOption(null);
-          setAllowGeneral(false);
-        },
-      }
-    );
+      });
+      toast.addToast({
+        type: 'success',
+        title: currentlyLocked
+          ? `${departmentName} unlocked for editing`
+          : `${departmentName} teaching load locked`,
+      });
+    } catch (error) {
+      toast.addToast({
+        type: 'error',
+        title: 'Could not update department lock status',
+        description: apiErrorMessage(error) || undefined,
+      });
+    }
   };
 
   if (isGenerating) {
@@ -754,6 +780,8 @@ export default function RegistrarScheduleManagementPage() {
         description='Import academic data and generate schedules for the active term.'
       />
 
+      <DesktopRecommendedBanner storageKey='desktop-banner-schedule-mgmt' />
+
       {importResult && (
         <Alert
           tone={importResult.type === 'success' ? 'success' : 'danger'}
@@ -793,6 +821,22 @@ export default function RegistrarScheduleManagementPage() {
                 )}
               </p>
             )}
+            {importResult.curriculumSkipped &&
+              (importResult.curriculumSkipped.semester > 0 ||
+                importResult.curriculumSkipped.noSections > 0) && (
+                <p className='text-caption text-text-tertiary'>
+                  {importResult.curriculumSkipped.semester > 0 &&
+                    `${
+                      importResult.curriculumSkipped.semester
+                    } curriculum row${
+                      importResult.curriculumSkipped.semester === 1 ? '' : 's'
+                    } skipped (semester doesn't match this term). `}
+                  {importResult.curriculumSkipped.noSections > 0 &&
+                    `${importResult.curriculumSkipped.noSections} skipped (no matching section). `}
+                  No section-subject requirements were created, so auto-assign
+                  cannot schedule classes.
+                </p>
+              )}
           </div>
         </Alert>
       )}
@@ -891,23 +935,6 @@ export default function RegistrarScheduleManagementPage() {
               />
             </div>
           </div>
-
-          <label className='flex items-start gap-2 rounded-control border border-border bg-surface-secondary px-3 py-2.5'>
-            <input
-              type='checkbox'
-              checked={importAutoAssign}
-              onChange={(event) => setImportAutoAssign(event.target.checked)}
-              className='mt-0.5 h-4 w-4 rounded border-border text-apple-green-600'
-            />
-            <span>
-              <span className='block text-body-sm font-medium text-text-primary'>
-                Auto-assign teaching loads from imported preferences
-              </span>
-              <span className='block text-caption text-text-tertiary'>
-                Unchecked by default. Existing manual assignments are preserved.
-              </span>
-            </span>
-          </label>
 
           <div className='rounded-control border border-border bg-surface-secondary'>
             <button
@@ -1395,9 +1422,10 @@ export default function RegistrarScheduleManagementPage() {
       <Card>
         <CardHeader>
           <div>
-            <CardTitle>Import History &amp; Rollback</CardTitle>
+            <CardTitle>Recent Import</CardTitle>
             <CardDescription className='mt-1'>
-              Review committed spreadsheets and undo an import when needed.
+              The spreadsheet imported in this browser session. See Import
+              Archive for older imports.
             </CardDescription>
           </div>
         </CardHeader>
@@ -1436,12 +1464,12 @@ export default function RegistrarScheduleManagementPage() {
               />
               Loading import history…
             </div>
-          ) : !importBatches || importBatches.length === 0 ? (
+          ) : recentBatches.length === 0 ? (
             <EmptyState
               className='py-8'
               icon={History}
-              title='No imports committed yet'
-              description='Committed spreadsheets will appear here with summary counts and rollback controls.'
+              title='No import yet this session'
+              description='Commit a spreadsheet to see it here with rollback controls.'
             />
           ) : (
             <>
@@ -1458,7 +1486,7 @@ export default function RegistrarScheduleManagementPage() {
                   </TR>
                 </THead>
                 <TBody>
-                  {importBatches.map((batch) => {
+                  {recentBatches.map((batch) => {
                     const creates = batch.summary?.creates ?? 0;
                     const updates = batch.summary?.updates ?? 0;
                     const isRolledBack = batch.status === 'rolled_back';
@@ -1512,7 +1540,7 @@ export default function RegistrarScheduleManagementPage() {
             </div>
 
             <div className='flex flex-wrap gap-3 md:hidden'>
-              {importBatches.map((batch) => {
+              {recentBatches.map((batch) => {
                 const creates = batch.summary?.creates ?? 0;
                 const updates = batch.summary?.updates ?? 0;
                 const isRolledBack = batch.status === 'rolled_back';
@@ -1581,53 +1609,170 @@ export default function RegistrarScheduleManagementPage() {
       />
 
       <Card>
+        {(() => {
+          const visibleLoadSubmissions = (loadSubmissions ?? []).filter(
+            (row) =>
+              row.assignment_count > 0 ||
+              (row.professor_count ?? 0) > 0 ||
+              row.has_programs !== false
+          );
+          const submittedReadyCount = visibleLoadSubmissions.filter(
+            (row) => row.status === 'submitted' || row.status === 'locked'
+          ).length;
+
+          return (
+            <>
+              <CardHeader>
+                <div>
+                  <div className='flex flex-wrap items-center gap-2'>
+                    <CardTitle>Department load readiness</CardTitle>
+                    {!loadSubmissionsLoading && visibleLoadSubmissions.length > 0 && (
+                      <Badge
+                        tone={
+                          submittedReadyCount === visibleLoadSubmissions.length
+                            ? 'success'
+                            : 'neutral'
+                        }
+                        size='sm'
+                      >
+                        {submittedReadyCount} of {visibleLoadSubmissions.length}{' '}
+                        Submitted
+                      </Badge>
+                    )}
+                  </div>
+                  <p className='mt-1 text-body-sm text-text-secondary'>
+                    Track teaching load submissions from Department Heads.
+                    Locking freezes a department&apos;s teaching loads so they
+                    cannot be edited while generating or resolving the schedule.
+                  </p>
+                </div>
+              </CardHeader>
+              <CardBody>
+                {loadSubmissionsLoading ? (
+                  <p className='text-body-sm text-text-secondary'>
+                    Loading department readiness…
+                  </p>
+                ) : visibleLoadSubmissions.length === 0 ? (
+                  <p className='text-body-sm text-text-secondary'>
+                    No departments found for the selected term.
+                  </p>
+                ) : (
+                  <div className='max-h-72 overflow-y-auto rounded-control border border-border'>
+                    <TableContainer className='rounded-none border-0'>
+                      <Table aria-label='Department teaching load readiness'>
+                        <THead>
+                          <TR>
+                            <TH className='sticky top-0 z-10 bg-surface-tertiary'>
+                              Department
+                            </TH>
+                            <TH className='sticky top-0 z-10 bg-surface-tertiary'>
+                              Loads
+                            </TH>
+                            <TH className='sticky top-0 z-10 bg-surface-tertiary'>
+                              Status
+                            </TH>
+                            <TH className='sticky top-0 z-10 bg-surface-tertiary'>
+                              Submitted
+                            </TH>
+                            <TH className='sticky top-0 z-10 bg-surface-tertiary text-right'>
+                              Action
+                            </TH>
+                          </TR>
+                        </THead>
+                        <TBody>
+                          {visibleLoadSubmissions.map((row) => {
+                            const isLocked = row.status === 'locked';
+                            return (
+                              <TR key={row.department_id}>
+                                <TD className='font-medium text-text-primary'>
+                                  {row.department_name}
+                                </TD>
+                                <TD className='text-text-secondary'>
+                                  {row.assignment_count}
+                                </TD>
+                                <TD>
+                                  <Badge
+                                    tone={
+                                      isLocked
+                                        ? 'danger'
+                                        : row.status === 'submitted'
+                                          ? 'success'
+                                          : 'warning'
+                                    }
+                                    size='sm'
+                                  >
+                                    {isLocked
+                                      ? 'Locked'
+                                      : row.status === 'submitted'
+                                        ? 'Submitted'
+                                        : 'Draft'}
+                                  </Badge>
+                                </TD>
+                                <TD className='text-caption text-text-tertiary'>
+                                  {row.submitted_at
+                                    ? `${row.submitted_by_name ?? 'Head'} · ${new Date(
+                                        row.submitted_at
+                                      ).toLocaleDateString()}`
+                                    : 'Not yet submitted'}
+                                </TD>
+                                <TD className='text-right'>
+                                  <Button
+                                    size='sm'
+                                    variant='secondary'
+                                    disabled={updateLoadSubmission.isPending}
+                                    title={
+                                      isLocked
+                                        ? 'Unlock to allow Department Head edits'
+                                        : 'Freeze teaching loads so they cannot be edited during schedule generation'
+                                    }
+                                    icon={
+                                      isLocked ? (
+                                        <Unlock size={14} aria-hidden='true' />
+                                      ) : (
+                                        <Lock size={14} aria-hidden='true' />
+                                      )
+                                    }
+                                    onClick={() =>
+                                      handleToggleDepartmentLock(
+                                        row.department_id,
+                                        row.department_name,
+                                        isLocked
+                                      )
+                                    }
+                                  >
+                                    {isLocked ? 'Unlock' : 'Lock'}
+                                  </Button>
+                                </TD>
+                              </TR>
+                            );
+                          })}
+                        </TBody>
+                      </Table>
+                    </TableContainer>
+                  </div>
+                )}
+              </CardBody>
+            </>
+          );
+        })()}
+      </Card>
+
+      <Card>
         <CardHeader>
           <div>
             <CardTitle>Generate schedule</CardTitle>
             <p className='mt-1 text-body-sm text-text-secondary'>
-              Run the scheduling engine for all assignments in the active term.
+              Run the scheduling engine for all assignments in the active term,
+              or for a single imported dataset.
             </p>
           </div>
         </CardHeader>
         <CardBody className='space-y-4'>
-          <div className='flex flex-wrap gap-4'>
-            <SelectField
-              id='schedule-algorithm'
-              label='Algorithm'
-              containerClassName='basis-[calc(50%-0.5rem)] min-w-0 sm:flex-1 sm:basis-0'
-              value={algorithm}
-              onChange={(event) => {
-                const next = event.target.value as typeof algorithm;
-                setAlgorithm(next);
-                if (next === 'min_conflicts') setTimeLimitS(10);
-              }}
-            >
-              <option value='greedy'>Greedy</option>
-              <option value='min_conflicts'>Min conflicts</option>
-              <option value='backtracking'>Backtracking</option>
-            </SelectField>
-
-            <SelectField
-              id='schedule-time-limit'
-              label='Time limit'
-              containerClassName='basis-[calc(50%-0.5rem)] min-w-0 sm:flex-1 sm:basis-0'
-              value={timeLimitS ?? ''}
-              onChange={(event) =>
-                setTimeLimitS(event.target.value ? Number(event.target.value) : null)
-              }
-            >
-              <option value='10'>10 seconds</option>
-              <option value='30'>30 seconds</option>
-              <option value='60'>60 seconds</option>
-              <option value='120'>120 seconds</option>
-              <option value='300'>300 seconds</option>
-              <option value='600'>600 seconds</option>
-            </SelectField>
-
+          <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3'>
             <SelectField
               id='schedule-term'
               label='Academic term'
-              containerClassName='basis-[calc(50%-0.5rem)] min-w-0 sm:flex-1 sm:basis-0'
+              containerClassName='min-w-0'
               value={effectiveTermId ?? ''}
               onChange={(event) =>
                 setSelectedTermId(
@@ -1644,7 +1789,83 @@ export default function RegistrarScheduleManagementPage() {
               ))}
             </SelectField>
 
-            <div className='flex basis-[calc(50%-0.5rem)] items-end min-w-0 sm:flex-1 sm:basis-0'>
+            <SelectField
+              id='schedule-department'
+              label='Department scope'
+              containerClassName='min-w-0'
+              value={selectedDepartmentId ?? ''}
+              onChange={(event) =>
+                setSelectedDepartmentId(
+                  event.target.value ? Number(event.target.value) : null
+                )
+              }
+            >
+              <option value=''>All departments (full campus)</option>
+              {(departments ?? []).map((dept) => (
+                <option key={dept.id} value={dept.id}>
+                  {dept.name}
+                </option>
+              ))}
+            </SelectField>
+
+            <SelectField
+              id='schedule-import-batch'
+              label='Dataset / imported file'
+              containerClassName='min-w-0'
+              value={selectedImportBatchId ?? ''}
+              onChange={(event) =>
+                setSelectedImportBatchId(
+                  event.target.value ? Number(event.target.value) : null
+                )
+              }
+              disabled={batchesLoading}
+            >
+              <option value=''>All active records</option>
+              {(importBatches ?? [])
+                .filter((batch) => batch.status === 'committed')
+                .map((batch) => (
+                  <option key={batch.id} value={batch.id}>
+                    {`${batch.filename || `Batch #${batch.id}`} · ${new Date(
+                      batch.created_at
+                    ).toLocaleDateString()}`}
+                  </option>
+                ))}
+            </SelectField>
+
+            <SelectField
+              id='schedule-algorithm'
+              label='Algorithm'
+              containerClassName='min-w-0'
+              value={algorithm}
+              onChange={(event) => {
+                const next = event.target.value as typeof algorithm;
+                setAlgorithm(next);
+                if (next === 'min_conflicts') setTimeLimitS(10);
+              }}
+            >
+              <option value='greedy'>Greedy</option>
+              <option value='min_conflicts'>Min conflicts</option>
+              <option value='backtracking'>Backtracking</option>
+            </SelectField>
+
+            <SelectField
+              id='schedule-time-limit'
+              label='Time limit'
+              containerClassName='min-w-0'
+              value={timeLimitS ?? ''}
+              onChange={(event) =>
+                setTimeLimitS(event.target.value ? Number(event.target.value) : null)
+              }
+            >
+              <option value='10'>10 seconds</option>
+              <option value='30'>30 seconds</option>
+              <option value='60'>60 seconds</option>
+              <option value='120'>120 seconds</option>
+              <option value='300'>300 seconds</option>
+              <option value='600'>600 seconds</option>
+            </SelectField>
+
+            <div className='flex min-w-0 items-end'>
               <Button
                 onClick={handleGenerate}
                 loading={generateSchedule.isPending}
@@ -1657,6 +1878,26 @@ export default function RegistrarScheduleManagementPage() {
               </Button>
             </div>
           </div>
+
+          <label className='flex items-start gap-2 rounded-control border border-border bg-surface-secondary px-3 py-2.5'>
+            <input
+              type='checkbox'
+              checked={generateAutoAssign}
+              onChange={(event) => setGenerateAutoAssign(event.target.checked)}
+              className='mt-0.5 h-4 w-4 rounded border-border text-apple-green-600'
+            />
+            <span>
+              <span className='block text-body-sm font-medium text-text-primary'>
+                Auto-assign teaching loads from imported preferences
+              </span>
+              <span className='block text-caption text-text-tertiary'>
+                Creates assignments from published preferences before
+                generation. Existing manual assignments are preserved.
+                {selectedDepartmentId !== null &&
+                  ' Generating one department locks and preserves other departments’ placed classes in the active run.'}
+              </span>
+            </span>
+          </label>
 
           {generateError && <Alert tone='danger'>{generateError}</Alert>}
 
@@ -1675,6 +1916,11 @@ export default function RegistrarScheduleManagementPage() {
                 >
                   {generateResult.feasible ? 'Feasible' : 'Infeasible'}
                 </Badge>
+                {generateResult.import_batch_filename ? (
+                  <Badge tone='neutral' size='md'>
+                    {generateResult.import_batch_filename}
+                  </Badge>
+                ) : null}
                 <IconButton
                   label='Dismiss generation results'
                   size='sm'
@@ -1741,6 +1987,27 @@ export default function RegistrarScheduleManagementPage() {
                 </div>
               </dl>
 
+              {generateResult.auto_assign &&
+                generateResult.auto_assign.requirements === 0 && (
+                  <Alert tone='warning' title='No schedule requirements found'>
+                    Auto-assign found no curriculum section-subject links for
+                    this term, so the engine had nothing to place. Import a
+                    Curriculum for this term&apos;s semester (or activate a
+                    term with the matching semester) and generate again.
+                  </Alert>
+                )}
+
+              {generateResult.auto_assign &&
+                (generateResult.auto_assign.requirements ?? 0) > 0 &&
+                generateResult.auto_assign.created === 0 && (
+                  <Alert tone='warning' title='No teaching loads auto-assigned'>
+                    {generateResult.auto_assign.requirements} requirements were
+                    found but none could be assigned (
+                    {generateResult.auto_assign.unmatched} unmatched). Check
+                    professor qualifications and availability.
+                  </Alert>
+                )}
+
               {generateResult.soft_score != null && (
                 <p className='text-body-sm text-text-secondary'>
                   Soft score:{' '}
@@ -1754,7 +2021,7 @@ export default function RegistrarScheduleManagementPage() {
                 <Alert tone='danger' title='Violations'>
                   <ul className='list-disc space-y-1 pl-4'>
                     {generateResult.violations.slice(0, 10).map((violation, index) => (
-                      <li key={index}>{violation}</li>
+                      <li key={index}>{formatViolation(violation)}</li>
                     ))}
                   </ul>
                   {generateResult.violations.length > 10 && (
@@ -1768,7 +2035,9 @@ export default function RegistrarScheduleManagementPage() {
               {generateResult.unplaced.length > 0 && (
                 <Alert tone='warning' title='Unplaced meetings' className='text-caption'>
                   <ul className='max-h-48 space-y-1.5 overflow-y-auto pr-1'>
-                    {generateResult.unplaced.slice(0, 10).map((meeting) => (
+                    {generateResult.unplaced
+                      .slice(0, showAllUnplaced ? undefined : 10)
+                      .map((meeting) => (
                       <li
                         key={meeting.meeting_id}
                         className='flex flex-wrap items-start justify-between gap-2'
@@ -1778,7 +2047,10 @@ export default function RegistrarScheduleManagementPage() {
                             {meeting.subject_code} — {meeting.subject_name}
                           </span>
                           <span className='block text-caption text-text-secondary'>
-                            {meeting.section_name}
+                            {meeting.section_name} ·{' '}
+                            {meeting.prof_label?.trim()
+                              ? `Prof. ${meeting.prof_label.trim().replace(/^demo_/, '')}`
+                              : 'Unassigned professor'}
                             {meeting.mode ? ` · ${meeting.mode}` : ''} ·{' '}
                             {meeting.hours}h
                           </span>
@@ -1797,16 +2069,8 @@ export default function RegistrarScheduleManagementPage() {
                             size='sm'
                             variant='secondary'
                             className='h-8 px-2 text-xs'
-                            disabled={
-                              meeting.assignment_id <= 0 ||
-                              resolveUnplaced.isPending
-                            }
-                            onClick={() => {
-                              resolveUnplaced.reset();
-                              setResolvingMeeting(meeting);
-                              setSelectedOption(null);
-                              setAllowGeneral(false);
-                            }}
+                            disabled={meeting.assignment_id <= 0}
+                            onClick={() => setResolvingMeeting(meeting)}
                           >
                             Resolve
                           </Button>
@@ -1815,9 +2079,15 @@ export default function RegistrarScheduleManagementPage() {
                     ))}
                   </ul>
                   {generateResult.unplaced.length > 10 && (
-                    <p className='mt-1'>
-                      and {generateResult.unplaced.length - 10} more.
-                    </p>
+                    <button
+                      type='button'
+                      onClick={() => setShowAllUnplaced((current) => !current)}
+                      className='mt-1 text-caption font-medium text-apple-green-700 hover:underline'
+                    >
+                      {showAllUnplaced
+                        ? 'Show fewer'
+                        : `Show all ${generateResult.unplaced.length}`}
+                    </button>
                   )}
                 </Alert>
               )}
@@ -1829,7 +2099,7 @@ export default function RegistrarScheduleManagementPage() {
                   {(generateResult.violations.length > 0 ||
                     generateResult.unplaced.length > 0) && (
                     <LinkButton
-                      to='/registrar/timetable'
+                      to='/registrar/schedules'
                       variant='secondary'
                       icon={<AlertTriangle size={16} aria-hidden='true' />}
                     >
@@ -1882,113 +2152,35 @@ export default function RegistrarScheduleManagementPage() {
         loading={publishRun.isPending}
       />
 
-      <Modal
-        open={Boolean(resolvingMeeting)}
-        onClose={() => {
-          if (!resolveUnplaced.isPending) {
-            resolveUnplaced.reset();
-            setResolvingMeeting(null);
-            setSelectedOption(null);
-            setAllowGeneral(false);
-          }
-        }}
-        title='Resolve unplaced meeting'
-        description={
-          resolvingMeeting
-            ? `${resolvingMeeting.subject_code} — ${resolvingMeeting.subject_name} · ${resolvingMeeting.section_name}`
-            : ''
-        }
-        size='md'
-        footer={
-          <>
-            <Button
-              variant='secondary'
-              onClick={() => {
-                setResolvingMeeting(null);
-                setSelectedOption(null);
-                setAllowGeneral(false);
-              }}
-              disabled={resolveUnplaced.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={handleResolveUnplaced}
-              loading={resolveUnplaced.isPending}
-              disabled={!selectedOption}
-            >
-              Place meeting
-            </Button>
-          </>
-        }
-      >
-        <div className='space-y-3'>
-          {resolvingMeeting && (
-            <p className='text-body-sm text-text-secondary'>
-              {resolvingMeeting.reason}
-            </p>
-          )}
-
-          {(unplacedOptions.data?.general_available || allowGeneral) && (
-            <label className='flex items-start gap-2 text-body-sm text-text-secondary'>
-              <input
-                type='checkbox'
-                checked={allowGeneral}
-                onChange={(event) => {
-                  setAllowGeneral(event.target.checked);
-                  setSelectedOption(null);
-                }}
-                className='mt-0.5 h-4 w-4 rounded border-border text-apple-green-600'
-              />
-              Allow a general room when no laboratory room is free
-            </label>
-          )}
-
-          {unplacedOptions.isPending ? (
-            <p className='text-body-sm text-text-secondary' role='status'>
-              Finding conflict-free slots…
-            </p>
-          ) : unplacedOptions.isError ? (
-            <Alert tone='danger'>Unable to load slot suggestions.</Alert>
-          ) : (unplacedOptions.data?.options.length ?? 0) === 0 ? (
-            <Alert tone='warning'>
-              No conflict-free slot found. Free a slot or allow a general room.
-            </Alert>
-          ) : (
-            <ul className='space-y-2'>
-              {unplacedOptions.data?.options.map((option) => (
-                <li
-                  key={`${option.day}-${option.start_time}-${option.room_id}`}
-                >
-                  <label className='flex cursor-pointer items-center gap-2 rounded-control border border-border bg-surface px-3 py-2 text-body-sm'>
-                    <input
-                      type='radio'
-                      name='unplaced-option'
-                      checked={
-                        selectedOption?.day === option.day &&
-                        selectedOption.start_time === option.start_time &&
-                        selectedOption.room_id === option.room_id
-                      }
-                      onChange={() => setSelectedOption(option)}
-                      className='text-apple-green-600'
-                    />
-                    <span>
-                      {option.day_display} {option.start_time}–
-                      {option.end_time} · {option.room_name}
-                    </span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {resolveUnplaced.error && (
-            <Alert tone='danger'>
-              {(resolveUnplaced.error as Error).message}
-            </Alert>
-          )}
-        </div>
-      </Modal>
+      {resolvingMeeting && (
+        <ResolveUnplacedModal
+          runId={generateResult?.run_id ?? null}
+          meeting={resolvingMeeting}
+          onClose={() => setResolvingMeeting(null)}
+          onResolved={(data) => {
+            setGenerateResult((current) => {
+              if (!current) return current;
+              const remaining = data.unplaced;
+              const otherViolations = current.violations.filter(
+                (violation) => !violation.toLowerCase().includes('not placed')
+              );
+              const violations = remaining.length
+                ? [
+                    ...otherViolations,
+                    `${remaining.length} meeting(s) not placed`,
+                  ]
+                : otherViolations;
+              return {
+                ...current,
+                unplaced: remaining,
+                violations,
+                feasible:
+                  remaining.length === 0 && otherViolations.length === 0,
+              };
+            });
+          }}
+        />
+      )}
     </section>
   );
 }

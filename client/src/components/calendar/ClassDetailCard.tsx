@@ -39,6 +39,11 @@ export function ClassDetailCard({ cls }: { cls: PublicClass }) {
           <p className='mt-0.5 break-words text-body-sm text-text-secondary'>
             {subject.title}
           </p>
+          {subject.description?.trim() && (
+            <p className='mt-1.5 break-words text-body-sm text-text-secondary'>
+              {subject.description.trim()}
+            </p>
+          )}
         </div>
         <ModeBadge mode={cls.mode_display} />
       </div>

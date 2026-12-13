@@ -8,6 +8,7 @@
 //   the app already used).
 
 import { authStorage } from './authStorage';
+import { clearRecentImportBatch } from './recentImport';
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
 
@@ -104,6 +105,7 @@ export async function apiFetch(
     } else {
       // Refresh failed (expired/invalid refresh token) — clear session.
       authStorage.clearTokens();
+      clearRecentImportBatch();
       if (typeof window !== 'undefined' && window.location.pathname !== '/') {
         window.location.href = '/';
       }
@@ -113,25 +115,37 @@ export async function apiFetch(
   return response;
 }
 
+async function parseErrorDetail(response: Response): Promise<string> {
+  let detail = `HTTP ${response.status}`;
+  try {
+    const body = await response.json();
+    if (Array.isArray(body)) {
+      detail = body.map((item) => String(item)).join(', ') || detail;
+    } else {
+      detail = body.detail || body.error || JSON.stringify(body);
+    }
+  } catch {
+    // ignore parse errors; use status text
+    detail = response.statusText || detail;
+  }
+  return detail;
+}
+
 // Convenience: parse JSON body, throwing a descriptive error on non-ok.
 export async function apiJson<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
   const response = await apiFetch(input, init);
   if (!response.ok) {
-    let detail = `HTTP ${response.status}`;
-    try {
-      const body = await response.json();
-      if (Array.isArray(body)) {
-        detail = body.map((item) => String(item)).join(', ') || detail;
-      } else {
-        detail = body.detail || body.error || JSON.stringify(body);
-      }
-    } catch {
-      // ignore parse errors; use status text
-      detail = response.statusText || detail;
-    }
-    throw new Error(detail);
+    throw new Error(await parseErrorDetail(response));
   }
   return (await response.json()) as T;
+}
+
+// Convenience: execute a mutating request (e.g. DELETE) and throw backend error messages on non-ok.
+export async function apiVoid(input: RequestInfo | URL, init?: RequestInit): Promise<void> {
+  const response = await apiFetch(input, init);
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response));
+  }
 }
 
 // Convenience: fetch a blob (for file exports).
@@ -141,6 +155,26 @@ export async function apiBlob(input: RequestInfo | URL, init?: RequestInit): Pro
     throw new Error(`HTTP ${response.status}`);
   }
   return response.blob();
+}
+
+// Turn DRF error responses ({"field": ["msg"]} or {"detail": "msg"}) into a
+// readable message instead of showing raw JSON in a toast.
+export function apiErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : '';
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const parts = Object.entries(parsed).map(([field, value]) =>
+        `${field === 'detail' ? '' : `${field}: `}${
+          Array.isArray(value) ? value.join(' ') : String(value)
+        }`
+      );
+      if (parts.length) return parts.join(' · ');
+    }
+  } catch {
+    // Not JSON — fall back to the raw message.
+  }
+  return raw;
 }
 
 // Follow DRF PageNumberPagination ({ count, next, previous, results }) until

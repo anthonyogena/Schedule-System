@@ -1,3 +1,5 @@
+from datetime import date
+
 from django.contrib.auth.models import User
 from django.db import IntegrityError, connection, transaction
 from django.test import TestCase
@@ -6,9 +8,19 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from timetable.models import AcademicTerm, Assignment, MeetingSlot, ScheduledClass, ScheduleRun
+from timetable.scenario_builder import build_scenario
+from timetable.services.auto_assign import auto_assign_professors
 from users.models import Professors
 
-from .models import Department, ProfessorSubject, Room, Section, Subject
+from .models import (
+    Department,
+    ProfessorSubject,
+    Room,
+    Section,
+    SectionSubject,
+    Subject,
+)
 
 
 class CatalogModelTests(TestCase):
@@ -249,3 +261,167 @@ class SubjectViewSetDepartmentFilterTests(APITestCase):
             self._listed_codes({"department": "not-a-number"}),
             {"SA101", "SA102", "SB201"},
         )
+
+
+class AcademicTermDeleteTests(APITestCase):
+    def setUp(self):
+        self.staff = User.objects.create_user(
+            username="registrar",
+            email="termreg@example.com",
+            password="pass12345",
+            is_staff=True,
+        )
+        self.client.force_authenticate(user=self.staff)
+        self.active_term = AcademicTerm.objects.create(
+            year=2095,
+            semester=1,
+            start_date=date(2095, 1, 1),
+            end_date=date(2095, 5, 1),
+            is_active=True,
+        )
+        self.archived_term = AcademicTerm.objects.create(
+            year=2094,
+            semester=1,
+            start_date=date(2094, 1, 1),
+            end_date=date(2094, 5, 1),
+            is_active=False,
+        )
+
+    def test_cannot_delete_active_term(self):
+        response = self.client.delete(
+            f"/api/academics/terms/{self.active_term.id}/"
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(
+            AcademicTerm.objects.filter(pk=self.active_term.pk).exists()
+        )
+
+    def test_can_delete_archived_term(self):
+        response = self.client.delete(
+            f"/api/academics/terms/{self.archived_term.id}/"
+        )
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(
+            AcademicTerm.objects.filter(pk=self.archived_term.pk).exists()
+        )
+
+
+class SubjectMetadataAndPrerequisiteTests(APITestCase):
+    def setUp(self):
+        self.registrar = User.objects.create_user(
+            username="catreg", email="catreg@example.com", password="pass12345", is_staff=True
+        )
+        self.client.force_authenticate(user=self.registrar)
+        self.prereq = Subject.objects.create(
+            code="CS 101", title="Intro to Computing", units=3
+        )
+
+    def test_create_and_update_subject_description_and_prerequisites(self):
+        resp = self.client.post(
+            reverse("subject-list"),
+            {
+                "code": "CS 102",
+                "title": "Programming 2",
+                "description": "Intermediate programming and data structures.",
+                "prerequisite_ids": [self.prereq.id],
+                "units": 3,
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED, resp.data)
+        self.assertEqual(
+            resp.data["description"], "Intermediate programming and data structures."
+        )
+        self.assertEqual(
+            resp.data["prerequisites"],
+            [{"id": self.prereq.id, "code": "CS 101", "title": "Intro to Computing"}],
+        )
+
+    def test_subject_cannot_list_itself_as_prerequisite(self):
+        resp = self.client.patch(
+            reverse("subject-detail", args=[self.prereq.id]),
+            {"prerequisite_ids": [self.prereq.id]},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("cannot list itself", str(resp.data))
+
+
+class InactiveFilteringAndDeleteGuardTests(APITestCase):
+    def setUp(self):
+        self.registrar = User.objects.create_user(
+            username="guardreg", email="guardreg@example.com", password="pass12345", is_staff=True
+        )
+        self.client.force_authenticate(user=self.registrar)
+        self.term = AcademicTerm.objects.create(
+            year=2026,
+            semester=1,
+            start_date=date(2026, 8, 1),
+            end_date=date(2026, 12, 15),
+            is_active=True,
+        )
+        self.dept = Department.objects.create(name="Computing")
+        self.prof_user = User.objects.create_user(
+            username="histprof", email="histprof@example.com", password="pass12345",
+            first_name="Hist", last_name="Prof",
+        )
+        self.prof = Professors.objects.create(user=self.prof_user, department=self.dept)
+        self.subject = Subject.objects.create(code="HIST 101", title="Past Course", units=3)
+        self.section = Section.objects.create(name="BSCS 4-A", headcount=30, term=self.term)
+        self.room = Room.objects.create(name="H101", capacity=40)
+        self.assignment = Assignment.objects.create(
+            prof=self.prof, subject=self.subject, section=self.section, term=self.term
+        )
+        MeetingSlot.objects.create(assignment=self.assignment, order=1, mode="sync", duration_slots=2)
+        self.run = ScheduleRun.objects.create(
+            algorithm="greedy", status=ScheduleRun.Status.FEASIBLE, term=self.term
+        )
+        ScheduledClass.objects.create(
+            run=self.run,
+            assignment=self.assignment,
+            room=self.room,
+            day=0,
+            start_time="08:00",
+            duration_slots=2,
+            mode="sync",
+            term=self.term,
+        )
+
+    def test_delete_blocked_when_referenced_by_historical_schedule(self):
+        for url in [
+            reverse("subject-detail", args=[self.subject.id]),
+            reverse("section-detail", args=[self.section.id]),
+            reverse("room-detail", args=[self.room.id]),
+            f"/api/profs/{self.prof.id}/",
+        ]:
+            resp = self.client.delete(url)
+            self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST, url)
+            self.assertIn("Inactive", str(resp.data))
+
+        self.assertTrue(ScheduledClass.objects.filter(run=self.run).exists())
+
+    def test_unused_room_can_be_deleted(self):
+        unused = Room.objects.create(name="TEMP 99", capacity=20)
+        resp = self.client.delete(reverse("room-detail", args=[unused.id]))
+        self.assertEqual(resp.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_inactive_room_and_prof_excluded_from_new_scenario(self):
+        active_room = Room.objects.create(name="H102", capacity=40, is_active=True)
+        self.room.is_active = False
+        self.room.save(update_fields=["is_active"])
+        scenario = build_scenario(term=self.term)
+        self.assertEqual([r.id for r in scenario.rooms], [active_room.id])
+
+        self.prof_user.is_active = False
+        self.prof_user.save(update_fields=["is_active"])
+        scenario2 = build_scenario(term=self.term)
+        self.assertEqual(scenario2.meetings, [])
+
+    def test_inactive_curriculum_row_excluded_from_auto_assign(self):
+        sec2 = Section.objects.create(name="BSCS 4-B", headcount=30, term=self.term)
+        SectionSubject.objects.create(
+            section=sec2, subject=self.subject, term=self.term, is_active=False
+        )
+        ProfessorSubject.objects.create(professor=self.prof, subject=self.subject)
+        summary = auto_assign_professors(self.term)
+        self.assertEqual(summary["created"], 0)

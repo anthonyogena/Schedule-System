@@ -20,6 +20,14 @@ class SubjectSerializer(serializers.ModelSerializer):
     semester_display = serializers.CharField(
         source="get_semester_display", read_only=True
     )
+    prerequisites = serializers.SerializerMethodField()
+    prerequisite_ids = serializers.PrimaryKeyRelatedField(
+        source="prerequisites",
+        queryset=Subject.objects.all(),
+        many=True,
+        required=False,
+        write_only=True,
+    )
 
     class Meta:
         model = Subject
@@ -27,6 +35,9 @@ class SubjectSerializer(serializers.ModelSerializer):
             "id",
             "code",
             "title",
+            "description",
+            "prerequisites",
+            "prerequisite_ids",
             "units",
             "lec_hours",
             "lab_hours",
@@ -34,6 +45,50 @@ class SubjectSerializer(serializers.ModelSerializer):
             "semester_display",
             "is_active",
         ]
+        extra_kwargs = {
+            "code": {"validators": []},
+        }
+
+    def get_prerequisites(self, obj):
+        return [
+            {"id": prereq.id, "code": prereq.code, "title": prereq.title}
+            for prereq in obj.prerequisites.all()
+        ]
+
+    def validate_code(self, value):
+        code = (value or "").strip()
+        if not code:
+            raise serializers.ValidationError("Subject code is required (e.g., CS 101).")
+        if (
+            Subject.objects.filter(code__iexact=code)
+            .exclude(pk=getattr(self.instance, "pk", None))
+            .exists()
+        ):
+            raise serializers.ValidationError(
+                f"A subject with code '{code}' already exists. Edit the existing subject or use a different code."
+            )
+        return code
+
+    def validate_units(self, value):
+        if value is not None and value <= 0:
+            raise serializers.ValidationError(
+                "Units must be a positive whole number (e.g., 3)."
+            )
+        return value
+
+    def validate(self, attrs):
+        prereqs = attrs.get("prerequisites")
+        if prereqs is not None and self.instance is not None:
+            if any(p.pk == self.instance.pk for p in prereqs):
+                raise serializers.ValidationError(
+                    {
+                        "prerequisite_ids": (
+                            "A subject cannot list itself as a prerequisite. "
+                            "Remove this subject from the list."
+                        )
+                    }
+                )
+        return attrs
 
 
 class SectionSerializer(serializers.ModelSerializer):
@@ -50,6 +105,30 @@ class SectionSerializer(serializers.ModelSerializer):
             "term",
             "is_active",
         ]
+        extra_kwargs = {
+            "name": {"validators": []},
+        }
+
+    def validate_name(self, value):
+        name = (value or "").strip()
+        if not name:
+            raise serializers.ValidationError("Section name is required (e.g., BSCS 1-A).")
+        if (
+            Section.objects.filter(name__iexact=name)
+            .exclude(pk=getattr(self.instance, "pk", None))
+            .exists()
+        ):
+            raise serializers.ValidationError(
+                f"A section named '{name}' already exists. Edit the existing section or choose a different name."
+            )
+        return name
+
+    def validate_headcount(self, value):
+        if value is not None and value <= 0:
+            raise serializers.ValidationError(
+                "Headcount must be at least 1 student."
+            )
+        return value
 
 
 class AcademicTermSerializer(serializers.ModelSerializer):
@@ -128,6 +207,23 @@ class DepartmentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Department
         fields = ["id", "name", "head", "head_name", "head_email"]
+        extra_kwargs = {
+            "name": {"validators": []},
+        }
+
+    def validate_name(self, value):
+        name = (value or "").strip()
+        if not name:
+            raise serializers.ValidationError("Department name is required.")
+        if (
+            Department.objects.filter(name__iexact=name)
+            .exclude(pk=getattr(self.instance, "pk", None))
+            .exists()
+        ):
+            raise serializers.ValidationError(
+                f"A department named '{name}' already exists. Choose a different name or edit the existing department."
+            )
+        return name
 
     def get_head_name(self, obj):
         if not obj.head:
@@ -159,6 +255,7 @@ class DepartmentSerializer(serializers.ModelSerializer):
 
 
 class RoomSerializer(serializers.ModelSerializer):
+    is_active = serializers.BooleanField(required=False)
     department_name = serializers.CharField(
         source="department.name", read_only=True, default=""
     )
@@ -177,7 +274,32 @@ class RoomSerializer(serializers.ModelSerializer):
             "building",
             "room_type",
             "room_type_display",
+            "is_active",
         ]
+        extra_kwargs = {
+            "name": {"validators": []},
+        }
+
+    def validate_name(self, value):
+        name = (value or "").strip()
+        if not name:
+            raise serializers.ValidationError("Room name is required.")
+        if (
+            Room.objects.filter(name__iexact=name)
+            .exclude(pk=getattr(self.instance, "pk", None))
+            .exists()
+        ):
+            raise serializers.ValidationError(
+                f"A room named '{name}' already exists. Edit the existing room or choose a different name."
+            )
+        return name
+
+    def validate_capacity(self, value):
+        if value is not None and value <= 0:
+            raise serializers.ValidationError(
+                "Room capacity must be at least 1 seat."
+            )
+        return value
 
 
 class ProfessorSubjectSerializer(serializers.ModelSerializer):
@@ -211,6 +333,7 @@ class ProfessorSubjectSerializer(serializers.ModelSerializer):
 
 
 class SectionSubjectSerializer(serializers.ModelSerializer):
+    is_active = serializers.BooleanField(required=False)
     section_name = serializers.CharField(source="section.name", read_only=True)
     subject_code = serializers.CharField(source="subject.code", read_only=True)
     subject_title = serializers.CharField(source="subject.title", read_only=True)
@@ -225,4 +348,23 @@ class SectionSubjectSerializer(serializers.ModelSerializer):
             "subject_code",
             "subject_title",
             "term",
+            "is_active",
         ]
+
+    def validate(self, attrs):
+        section = attrs.get("section", getattr(self.instance, "section", None))
+        subject = attrs.get("subject", getattr(self.instance, "subject", None))
+        term = attrs.get("term", getattr(self.instance, "term", None))
+        if section is not None and subject is not None:
+            qs = SectionSubject.objects.filter(section=section, subject=subject)
+            if term is None:
+                qs = qs.filter(term__isnull=True)
+            else:
+                qs = qs.filter(term=term)
+            if self.instance is not None:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError(
+                    "This section already has that subject in its curriculum for the selected term. Edit or toggle the existing entry instead."
+                )
+        return attrs

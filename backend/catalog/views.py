@@ -4,7 +4,11 @@ from drf_spectacular.utils import extend_schema_view, extend_schema
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.generics import ListCreateAPIView, RetrieveUpdateAPIView
+from rest_framework.generics import (
+    ListCreateAPIView,
+    RetrieveUpdateAPIView,
+    RetrieveUpdateDestroyAPIView,
+)
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -21,8 +25,22 @@ from .serializers import (
     SectionSubjectSerializer,
     SubjectSerializer,
 )
-from timetable.models import AcademicTerm
+from timetable.models import AcademicTerm, ScheduledClass
 from users.models import Professors
+
+
+def _block_delete_if_scheduled(count: int, label: str) -> None:
+    """Prevent permanently deleting records tied to historical schedules."""
+    if count > 0:
+        raise ValidationError(
+            {
+                "detail": (
+                    f"Cannot permanently delete {label} because it is referenced by "
+                    f"{count} historical scheduled class(es). Mark it Inactive / Not Offered "
+                    "instead to preserve past schedules."
+                )
+            }
+        )
 
 
 def _include_inactive(request):
@@ -48,12 +66,12 @@ def _include_inactive(request):
     destroy=extend_schema(tags=["catalog"]),
 )
 class SubjectViewSet(viewsets.ModelViewSet):
-    queryset = Subject.objects.all()
+    queryset = Subject.objects.prefetch_related("prerequisites").all()
     serializer_class = SubjectSerializer
     permission_classes = [IsRegistrarOrReadOnly]
 
     def get_queryset(self):
-        qs = Subject.objects.all()
+        qs = Subject.objects.prefetch_related("prerequisites").all()
         if not _include_inactive(self.request):
             qs = qs.filter(is_active=True)
         # Subject has no department FK; "department" scopes to subjects that at
@@ -74,6 +92,13 @@ class SubjectViewSet(viewsets.ModelViewSet):
                     if not _include_inactive(self.request):
                         qs = qs.filter(is_active=True)
         return qs
+
+    def perform_destroy(self, instance):
+        _block_delete_if_scheduled(
+            ScheduledClass.objects.filter(assignment__subject=instance).count(),
+            f"subject '{instance.code}'",
+        )
+        instance.delete()
 
 
 @extend_schema_view(
@@ -100,6 +125,13 @@ class SectionViewSet(viewsets.ModelViewSet):
                 pass
         return qs
 
+    def perform_destroy(self, instance):
+        _block_delete_if_scheduled(
+            ScheduledClass.objects.filter(assignment__section=instance).count(),
+            f"section '{instance.name}'",
+        )
+        instance.delete()
+
 
 @extend_schema_view(
     list=extend_schema(tags=["catalog"]),
@@ -113,6 +145,19 @@ class RoomViewSet(viewsets.ModelViewSet):
     queryset = Room.objects.select_related("department").all()
     serializer_class = RoomSerializer
     permission_classes = [IsRegistrarOrReadOnly]
+
+    def get_queryset(self):
+        qs = Room.objects.select_related("department").all()
+        if not _include_inactive(self.request):
+            qs = qs.filter(is_active=True)
+        return qs
+
+    def perform_destroy(self, instance):
+        _block_delete_if_scheduled(
+            ScheduledClass.objects.filter(room=instance).count(),
+            f"room '{instance.name}'",
+        )
+        instance.delete()
 
 
 @extend_schema_view(
@@ -161,11 +206,22 @@ class DepartmentViewSet(viewsets.ModelViewSet):
                 subject = Subject.objects.get(pk=subject_id)
             except (Professors.DoesNotExist, Subject.DoesNotExist, TypeError, ValueError):
                 raise ValidationError(
-                    {"detail": "A valid professor_id and subject_id are required."}
+                    {
+                        "detail": (
+                            "Select both a valid professor and an active subject "
+                            "before saving."
+                        )
+                    }
                 )
             if professor.department_id != department.id:
                 raise ValidationError(
-                    {"professor_id": "Professor does not belong to this department."}
+                    {
+                        "professor_id": (
+                            "This professor belongs to another department. Move "
+                            "them to this department first or choose a professor "
+                            "from this department."
+                        )
+                    }
                 )
             if (
                 "modality" in request.data
@@ -173,7 +229,7 @@ class DepartmentViewSet(viewsets.ModelViewSet):
                 not in ProfessorSubject.Modality.values
             ):
                 raise ValidationError(
-                    {"modality": "Must be 'synchronous' or 'asynchronous'."}
+                    {"modality": "Modality must be 'synchronous' or 'asynchronous'."}
                 )
             assignment, created = ProfessorSubject.objects.get_or_create(
                 professor=professor,
@@ -244,6 +300,13 @@ class DepartmentViewSet(viewsets.ModelViewSet):
         assignment.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    def perform_destroy(self, instance):
+        _block_delete_if_scheduled(
+            ScheduledClass.objects.filter(assignment__prof__department=instance).count(),
+            f"department '{instance.name}'",
+        )
+        instance.delete()
+
 
 class SectionSubjectViewSet(viewsets.ModelViewSet):
     serializer_class = SectionSubjectSerializer
@@ -251,6 +314,8 @@ class SectionSubjectViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = SectionSubject.objects.select_related("section", "subject").all()
+        if not _include_inactive(self.request):
+            qs = qs.filter(is_active=True)
         section = self.request.query_params.get("section")
         term = self.request.query_params.get("term")
         if section:
@@ -287,8 +352,8 @@ class AcademicTermsView(ListCreateAPIView):
         return [IsRegistrar()]
 
 
-class AcademicTermDetailView(RetrieveUpdateAPIView):
-    """Read or update a term. Terms are archived, never deleted."""
+class AcademicTermDetailView(RetrieveUpdateDestroyAPIView):
+    """Read, update, or delete a term. The active term cannot be deleted."""
 
     serializer_class = AcademicTermSerializer
     queryset = AcademicTerm.objects.all()
@@ -297,6 +362,18 @@ class AcademicTermDetailView(RetrieveUpdateAPIView):
         if self.request.method in permissions.SAFE_METHODS:
             return [IsAuthenticated()]
         return [IsRegistrar()]
+
+    def perform_destroy(self, instance):
+        if instance.is_active:
+            raise ValidationError(
+                {
+                    "detail": (
+                        "Cannot delete the active academic term. Activate another "
+                        "academic term first, then delete this one."
+                    )
+                }
+            )
+        instance.delete()
 
 
 class AcademicTermActivateView(APIView):

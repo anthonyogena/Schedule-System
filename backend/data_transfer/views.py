@@ -2,14 +2,17 @@ from io import BytesIO
 
 from django.http import FileResponse, HttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils.text import slugify
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from catalog.models import Department
 from core.permissions import IsRegistrar
 from timetable.models import ScheduleRun
+from users.permissions import IsDepartmentHead
 
 from .import_utils import processor
 from .models import ImportBatch
@@ -52,11 +55,65 @@ def _parse_bool(value, default=False):
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _resolve_export_department(request):
+    """Return (department, error_response) for schedule export scoping.
+
+    Department Heads are always scoped to the department they head.
+    Registrars may optionally filter via ?department=<id> (or ?department_id=<id>).
+    """
+    if not request.user.is_staff:
+        dept = Department.objects.filter(head=request.user).first()
+        if dept is None:
+            return None, Response(
+                {"detail": "No department is assigned to this account."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return dept, None
+
+    raw = request.query_params.get("department")
+    if raw in (None, ""):
+        raw = request.query_params.get("department_id")
+    if raw in (None, ""):
+        return None, None
+
+    try:
+        dept_id = int(raw)
+    except (TypeError, ValueError):
+        return None, Response(
+            {"detail": "'department' must be an integer."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    dept = Department.objects.filter(pk=dept_id).first()
+    if dept is None:
+        return None, Response(
+            {"detail": f"Department {dept_id} not found."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return dept, None
+
+
+def _export_filename(pk, ext, department=None):
+    if department is not None:
+        slug = slugify(department.name)
+        if slug:
+            return f"schedule_run_{pk}_{slug}.{ext}"
+    return f"schedule_run_{pk}.{ext}"
+
+
 class ScheduleExportView(APIView):
-    permission_classes = [IsRegistrar]
+    permission_classes = [IsRegistrar | IsDepartmentHead]
 
     @extend_schema(
         tags=["exports"],
+        parameters=[
+            OpenApiParameter(
+                name="department",
+                type=int,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Optional department ID filter (auto-enforced for Department Heads).",
+            )
+        ],
         responses={
             200: OpenApiResponse(
                 description="XLSX file containing the schedule for the given run."
@@ -65,23 +122,34 @@ class ScheduleExportView(APIView):
     )
     def get(self, request, pk):
         run_obj = get_object_or_404(ScheduleRun, pk=pk)
-        
-        # Offload file generation to the service layer
-        buf = generate_schedule_excel(run_obj)
+        department, error_response = _resolve_export_department(request)
+        if error_response is not None:
+            return error_response
+
+        buf = generate_schedule_excel(run_obj, department=department)
 
         return FileResponse(
             buf,
             as_attachment=True,
-            filename=f"schedule_run_{pk}.xlsx",
+            filename=_export_filename(pk, "xlsx", department),
             content_type=XLSX_CONTENT_TYPE,
         )
 
 
 class ScheduleExportPDFView(APIView):
-    permission_classes = [IsRegistrar]
+    permission_classes = [IsRegistrar | IsDepartmentHead]
 
     @extend_schema(
         tags=["exports"],
+        parameters=[
+            OpenApiParameter(
+                name="department",
+                type=int,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Optional department ID filter (auto-enforced for Department Heads).",
+            )
+        ],
         responses={
             200: OpenApiResponse(
                 description="PDF file containing the list schedule for the given run."
@@ -90,23 +158,34 @@ class ScheduleExportPDFView(APIView):
     )
     def get(self, request, pk):
         run_obj = get_object_or_404(ScheduleRun, pk=pk)
-        
-        # Offload file generation to the service layer
-        buf = generate_schedule_pdf(run_obj)
+        department, error_response = _resolve_export_department(request)
+        if error_response is not None:
+            return error_response
+
+        buf = generate_schedule_pdf(run_obj, department=department)
 
         return FileResponse(
             buf,
             as_attachment=True,
-            filename=f"schedule_run_{pk}.pdf",
+            filename=_export_filename(pk, "pdf", department),
             content_type=PDF_CONTENT_TYPE,
         )
 
 
 class ScheduleExportCSVView(APIView):
-    permission_classes = [IsRegistrar]
+    permission_classes = [IsRegistrar | IsDepartmentHead]
 
     @extend_schema(
         tags=["exports"],
+        parameters=[
+            OpenApiParameter(
+                name="department",
+                type=int,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Optional department ID filter (auto-enforced for Department Heads).",
+            )
+        ],
         responses={
             200: OpenApiResponse(
                 description="CSV file containing the schedule for the given run."
@@ -115,14 +194,18 @@ class ScheduleExportCSVView(APIView):
     )
     def get(self, request, pk):
         run_obj = get_object_or_404(ScheduleRun, pk=pk)
+        department, error_response = _resolve_export_department(request)
+        if error_response is not None:
+            return error_response
 
-        csv_bytes = generate_schedule_csv(run_obj)
+        csv_bytes = generate_schedule_csv(run_obj, department=department)
+        filename = _export_filename(pk, "csv", department)
 
         return HttpResponse(
             csv_bytes,
             content_type=f'{CSV_CONTENT_TYPE}; charset=utf-8',
             headers={
-                'Content-Disposition': f'attachment; filename="schedule_run_{pk}.csv"',
+                'Content-Disposition': f'attachment; filename="{filename}"',
             },
         )
 
@@ -295,6 +378,18 @@ class ImportBatchRollbackView(APIView):
             {"id": batch.id, "status": batch.status},
             status=status.HTTP_200_OK,
         )
+
+
+class ImportBatchDeleteView(APIView):
+    """Remove an old import log record (imported data is left untouched)."""
+
+    permission_classes = [IsRegistrar]
+
+    @extend_schema(tags=["imports"])
+    def delete(self, request, pk):
+        batch = get_object_or_404(ImportBatch, pk=pk)
+        batch.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class TemplateView(APIView):

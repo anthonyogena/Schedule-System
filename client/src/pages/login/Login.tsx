@@ -5,8 +5,6 @@ import {
   ArrowUpRight,
   CalendarCheck,
   CheckCircle2,
-  Eye,
-  EyeOff,
   GraduationCap,
   ShieldCheck,
 } from 'lucide-react';
@@ -18,10 +16,8 @@ import {
   Alert,
   Button,
   Card,
-  IconButton,
   TextField,
 } from '../../components/ui';
-import SchedulePreview from './components/SchedulePreview';
 
 const DEMO_PASSWORD = 'TestPass123!';
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
@@ -47,7 +43,6 @@ const DEMO_ACCOUNTS = [
 ] as const;
 
 export default function Login() {
-  const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -131,8 +126,6 @@ export default function Login() {
             publish schedules students can actually find.
           </p>
 
-          <SchedulePreview />
-
           <ul className='flex flex-wrap items-center gap-x-6 gap-y-3 text-body-sm text-text-secondary'>
             <li className='inline-flex items-center gap-1.5'>
               <CheckCircle2
@@ -179,7 +172,7 @@ export default function Login() {
                 <ShieldCheck size={19} aria-hidden='true' />
               </span>
               <h1 className='text-h1 text-text-primary'>
-                {isResetMode ? 'Reset your password' : 'Sign in'}
+                {isResetMode ? 'Reset your password' : 'Log in'}
               </h1>
               <p className='mt-2 text-body text-text-secondary'>
                 {isResetMode
@@ -251,31 +244,12 @@ export default function Login() {
                     <TextField
                       id='password'
                       label='Password'
-                      type={showPassword ? 'text' : 'password'}
+                      type='password'
                       value={password}
                       onChange={(event) => setPassword(event.target.value)}
                       placeholder='Enter your password'
                       autoComplete='current-password'
                       required
-                      trailing={
-                        <IconButton
-                          type='button'
-                          label={
-                            showPassword ? 'Hide password' : 'Show password'
-                          }
-                          variant='ghost'
-                          size='sm'
-                          onClick={() =>
-                            setShowPassword((current) => !current)
-                          }
-                        >
-                          {showPassword ? (
-                            <EyeOff size={17} aria-hidden='true' />
-                          ) : (
-                            <Eye size={17} aria-hidden='true' />
-                          )}
-                        </IconButton>
-                      }
                     />
                   </div>
 

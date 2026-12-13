@@ -1,11 +1,11 @@
 import type {
   InputHTMLAttributes,
   ReactNode,
-  SelectHTMLAttributes,
   TextareaHTMLAttributes,
 } from 'react';
-import { ChevronDown } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { PasswordInput } from './PasswordInput';
+import { Select, type SelectProps } from './Select';
 
 export const inputClasses =
   'h-11 w-full rounded-control border border-border-control bg-surface px-3.5 text-body text-text-primary transition-colors placeholder:text-text-tertiary hover:border-text-tertiary aria-invalid:border-danger aria-invalid:focus-visible:outline-danger disabled:cursor-not-allowed disabled:bg-surface-secondary disabled:text-text-disabled';
@@ -90,21 +90,34 @@ export function TextField({
   trailing,
   ...props
 }: TextFieldProps) {
+  const isPassword = props.type === 'password';
+
   return (
     <div className={cn('space-y-1.5', containerClassName)}>
       <FieldLabel htmlFor={id} required={required}>
         {label}
       </FieldLabel>
       <div className='relative'>
-        <input
-          id={id}
-          required={required}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={describedBy(id, error, hint)}
-          className={cn(inputClasses, trailing ? 'pr-12' : undefined, className)}
-          {...props}
-        />
-        {trailing && (
+        {isPassword ? (
+          <PasswordInput
+            id={id}
+            required={required}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={describedBy(id, error, hint)}
+            className={cn('h-11 text-body', className)}
+            {...props}
+          />
+        ) : (
+          <input
+            id={id}
+            required={required}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={describedBy(id, error, hint)}
+            className={cn(inputClasses, trailing ? 'pr-12' : undefined, className)}
+            {...props}
+          />
+        )}
+        {!isPassword && trailing && (
           <div className='absolute inset-y-0 right-1 flex items-center'>
             {trailing}
           </div>
@@ -115,7 +128,7 @@ export function TextField({
   );
 }
 
-type SelectFieldProps = Omit<SelectHTMLAttributes<HTMLSelectElement>, 'id'> & {
+type SelectFieldProps = Omit<SelectProps, 'id'> & {
   id: string;
   label: string;
   hint?: string;
@@ -139,23 +152,16 @@ export function SelectField({
       <FieldLabel htmlFor={id} required={required}>
         {label}
       </FieldLabel>
-      <div className='relative'>
-        <select
-          id={id}
-          required={required}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={describedBy(id, error, hint)}
-          className={cn(inputClasses, 'appearance-none pr-10', className)}
-          {...props}
-        >
-          {children}
-        </select>
-        <ChevronDown
-          size={16}
-          className='pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-text-tertiary'
-          aria-hidden='true'
-        />
-      </div>
+      <Select
+        id={id}
+        required={required}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy(id, error, hint)}
+        className={className}
+        {...props}
+      >
+        {children}
+      </Select>
       <FieldMessage id={id} error={error} hint={hint} />
     </div>
   );

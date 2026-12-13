@@ -9,6 +9,7 @@ export * from './Label';
 export * from './LoadingState';
 export * from './Modal';
 export * from './PageHeader';
+export * from './PasswordInput';
 export * from './Select';
 export * from './Separator';
 export * from './SegmentedControl';

@@ -331,12 +331,31 @@ class ProfessorsViewSet(viewsets.ModelViewSet):
                 qs = qs.filter(assignments__term_id=int(term_id)).distinct()
             except (TypeError, ValueError):
                 pass
-        elif not department_id and not include_all:
+        elif not department_id and not include_all and self.action == "list":
+            # Default active-term scoping is a list-only convenience; applying
+            # it to detail routes would 404 PATCH/DELETE for professors with no
+            # assignments in the active term.
             from timetable.models import AcademicTerm
             active_term = AcademicTerm.objects.filter(is_active=True).first()
             if active_term is not None:
                 qs = qs.filter(assignments__term=active_term).distinct()
         return qs
+
+    def perform_destroy(self, instance):
+        from timetable.models import ScheduledClass
+
+        scheduled_count = ScheduledClass.objects.filter(assignment__prof=instance).count()
+        if scheduled_count > 0:
+            raise serializers.ValidationError(
+                {
+                    "detail": (
+                        f"Cannot permanently delete Prof. {instance} because they are "
+                        f"referenced by {scheduled_count} historical scheduled class(es). "
+                        "Mark them Inactive instead to preserve past schedules."
+                    )
+                }
+            )
+        instance.delete()
 
 
 @extend_schema_view(

@@ -233,6 +233,13 @@ class ScheduleRun(models.Model):
         null=True,
         blank=True,
     )
+    import_batch = models.ForeignKey(
+        "data_transfer.ImportBatch",
+        on_delete=models.SET_NULL,
+        related_name="schedule_runs",
+        null=True,
+        blank=True,
+    )
     published = models.BooleanField(default=False)
     unplaced = models.JSONField(default=list, blank=True)
 
@@ -241,6 +248,59 @@ class ScheduleRun(models.Model):
 
     def __str__(self):
         return f"{self.algorithm} {self.status} ({self.created_at:%Y-%m-%d %H:%M})"
+
+
+class DepartmentLoadSubmission(models.Model):
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        SUBMITTED = "submitted", "Submitted"
+        LOCKED = "locked", "Locked"
+
+    department = models.ForeignKey(
+        "catalog.Department",
+        on_delete=models.CASCADE,
+        related_name="load_submissions",
+    )
+    term = models.ForeignKey(
+        AcademicTerm,
+        on_delete=models.CASCADE,
+        related_name="department_load_submissions",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.DRAFT,
+    )
+    submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="submitted_department_loads",
+    )
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    locked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="locked_department_loads",
+    )
+    locked_at = models.DateTimeField(null=True, blank=True)
+    notes = models.TextField(blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["department__name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["department", "term"],
+                name="unique_department_load_submission_term",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.department.name} - {self.term} [{self.status}]"
 
 
 class ScheduledClass(models.Model):

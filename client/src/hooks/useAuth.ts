@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AuthCredentials, User } from '../types/Types';
 import { accountService } from '../services/Account.service';
+import { clearRecentImportBatch } from '../services/recentImport';
 
 export const authKeys = {
   all: ['auth'] as const,
@@ -24,6 +25,7 @@ export function useSignOut() {
   return useMutation({
     mutationFn: () => accountService.signOut(),
     onSuccess: () => {
+      clearRecentImportBatch();
       queryClient.removeQueries({ queryKey: authKeys.all });
       queryClient.clear();
     },

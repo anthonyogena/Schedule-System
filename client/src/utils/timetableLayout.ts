@@ -101,3 +101,67 @@ export function placementFor(
       : formatTime(slot.start_time),
   };
 }
+
+export interface OverlapLane {
+  lane: number;
+  laneCount: number;
+}
+
+/**
+ * Partition overlapping same-day timetable slots into side-by-side lanes.
+ */
+export function assignOverlapLanes<T extends TimetableSlot>(
+  items: T[]
+): Map<T, OverlapLane> {
+  const result = new Map<T, OverlapLane>();
+  const byDay = new Map<number, Array<{ item: T; start: number; end: number }>>();
+
+  for (const item of items) {
+    const start = timeToHours(item.start_time);
+    const rawEnd = item.end_time ? timeToHours(item.end_time) : start + 2;
+    const end = Math.max(start + 0.5, rawEnd);
+    const dayKey = Math.floor(item.day);
+    const list = byDay.get(dayKey);
+    if (list) list.push({ item, start, end });
+    else byDay.set(dayKey, [{ item, start, end }]);
+  }
+
+  for (const entries of byDay.values()) {
+    entries.sort((a, b) => a.start - b.start || b.end - a.end);
+    let cluster: typeof entries = [];
+    let clusterEnd = -Infinity;
+
+    const flush = () => {
+      if (cluster.length === 0) return;
+      const laneEnds: number[] = [];
+      const assigned: Array<{ item: T; lane: number }> = [];
+      for (const entry of cluster) {
+        let lane = laneEnds.findIndex((endTime) => endTime <= entry.start + 1e-6);
+        if (lane === -1) {
+          lane = laneEnds.length;
+          laneEnds.push(entry.end);
+        } else {
+          laneEnds[lane] = entry.end;
+        }
+        assigned.push({ item: entry.item, lane });
+      }
+      const laneCount = laneEnds.length;
+      for (const { item, lane } of assigned) {
+        result.set(item, { lane, laneCount });
+      }
+      cluster = [];
+      clusterEnd = -Infinity;
+    };
+
+    for (const entry of entries) {
+      if (cluster.length > 0 && entry.start >= clusterEnd - 1e-6) {
+        flush();
+      }
+      cluster.push(entry);
+      clusterEnd = Math.max(clusterEnd, entry.end);
+    }
+    flush();
+  }
+
+  return result;
+}

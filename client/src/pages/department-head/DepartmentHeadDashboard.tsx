@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import {
   BookOpen,
   Check,
   CheckCircle,
   ClipboardList,
   Clock,
+  Download,
   Eye,
   Layers,
   Search,
-  Send,
   X,
   XCircle,
 } from 'lucide-react';
@@ -20,7 +20,10 @@ import {
 } from '../../hooks/Professor.hooks';
 import {
   useDepartments,
+  useExportSchedule,
   useProfessorSubjects,
+  useScheduleRuns,
+  useTerms,
   useUpdateProfessorSubject,
 } from '../../hooks/Schedule.hooks';
 import type {
@@ -60,7 +63,11 @@ import { useToast } from '../../hooks/useToast';
 import { useMe } from '../../hooks/useAuth';
 import DepartmentCreateAssignment from './components/DepartmentCreateAssignment';
 
-type View = 'submissions' | 'modality' | 'assignments' | 'published';
+type View =
+  | 'submissions'
+  | 'assignments'
+  | 'qualifications'
+  | 'modality';
 type StatusFilter = 'all' | 'submitted' | 'published' | 'rejected';
 
 const STATUS_TONE = {
@@ -295,180 +302,104 @@ function ModalityPanel({
             description='Add professor–subject qualifications in the Faculty Assignments tab to configure delivery modality.'
           />
         ) : (
-          <TableContainer className='rounded-none border-0'>
-            <Table aria-label='Sync and async delivery modality'>
-              <THead>
-                <TR>
-                  <TH>Professor</TH>
-                  <TH>Subject</TH>
-                  <TH>Room impact</TH>
-                  <TH className='w-72'>Delivery modality</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {assignments.map((assignment) => {
-                  const modality = getEffectiveModality(assignment);
-                  const isAsync = modality === 'asynchronous';
-                  const isPending = Boolean(pendingIds[assignment.id]);
+          <>
+            <div className='hidden md:block'>
+              <TableContainer className='max-h-[32rem] overflow-y-auto rounded-none border-0'>
+                <Table aria-label='Sync and async delivery modality'>
+                  <THead>
+                    <TR>
+                      <TH className='sticky top-0 z-10 bg-surface-tertiary'>Professor</TH>
+                      <TH className='sticky top-0 z-10 bg-surface-tertiary'>Subject</TH>
+                      <TH className='sticky top-0 z-10 w-72 bg-surface-tertiary'>Delivery modality</TH>
+                    </TR>
+                  </THead>
+                  <TBody>
+                    {assignments.map((assignment) => {
+                      const modality = getEffectiveModality(assignment);
+                      const isPending = Boolean(pendingIds[assignment.id]);
 
-                  return (
-                    <TR key={assignment.id}>
-                      <TD className='font-medium'>
+                      return (
+                        <TR key={assignment.id}>
+                          <TD className='font-medium'>
+                            {assignment.professor_name}
+                          </TD>
+                          <TD>
+                            <div className='font-medium text-text-primary'>
+                              {assignment.subject_code}
+                            </div>
+                            <div className='text-caption text-text-tertiary'>
+                              {assignment.subject_title}
+                            </div>
+                          </TD>
+                          <TD>
+                            <Select
+                              aria-label={`Modality for ${assignment.professor_name} ${assignment.subject_code}`}
+                              value={modality}
+                              disabled={isPending}
+                              onValueChange={(value) =>
+                                handleModalityChange(
+                                  assignment,
+                                  value as 'synchronous' | 'asynchronous'
+                                )
+                              }
+                            >
+                              <option value='synchronous'>
+                                Synchronous (On-Campus)
+                              </option>
+                              <option value='asynchronous'>
+                                Asynchronous (Online / No Room)
+                              </option>
+                            </Select>
+                          </TD>
+                        </TR>
+                      );
+                    })}
+                  </TBody>
+                </Table>
+              </TableContainer>
+            </div>
+
+            <div className='space-y-3 p-3 md:hidden'>
+              {assignments.map((assignment) => {
+                const modality = getEffectiveModality(assignment);
+                const isPending = Boolean(pendingIds[assignment.id]);
+
+                return (
+                  <div
+                    key={assignment.id}
+                    className='space-y-2.5 rounded-control border border-border bg-surface p-3'
+                  >
+                    <div className='min-w-0'>
+                      <p className='truncate text-body-sm font-medium text-text-primary'>
                         {assignment.professor_name}
-                      </TD>
-                      <TD>
-                        <div className='font-medium text-text-primary'>
-                          {assignment.subject_code}
-                        </div>
-                        <div className='text-caption text-text-tertiary'>
-                          {assignment.subject_title}
-                        </div>
-                      </TD>
-                      <TD>
-                        <Badge tone={isAsync ? 'neutral' : 'success'} size='sm'>
-                          {isAsync
-                            ? 'No room (Online)'
-                            : 'Room required'}
-                        </Badge>
-                      </TD>
-                      <TD>
-                        <Select
-                          aria-label={`Modality for ${assignment.professor_name} ${assignment.subject_code}`}
-                          value={modality}
-                          disabled={isPending}
-                          onValueChange={(value) =>
-                            handleModalityChange(
-                              assignment,
-                              value as 'synchronous' | 'asynchronous'
-                            )
-                          }
-                        >
-                          <option value='synchronous'>
-                            Synchronous (On-Campus)
-                          </option>
-                          <option value='asynchronous'>
-                            Asynchronous (Online / No Room)
-                          </option>
-                        </Select>
-                      </TD>
-                    </TR>
-                  );
-                })}
-              </TBody>
-            </Table>
-          </TableContainer>
-        )}
-      </Card>
-    </div>
-  );
-}
-
-function PublishedSummaryPanel({
-  isLoading,
-  publishedItems,
-}: {
-  isLoading: boolean;
-  publishedItems: Array<{ id: number; preference: ProfessorPreferenceListItem }>;
-}) {
-  if (isLoading) {
-    return (
-      <Card>
-        <CardBody className='flex flex-col items-center gap-3 py-14'>
-          <div className='h-8 w-8 animate-spin rounded-full border-2 border-border border-t-apple-green-600' />
-          <p className='text-body-sm text-text-secondary'>
-            Loading published preferences…
-          </p>
-        </CardBody>
-      </Card>
-    );
-  }
-
-  return (
-    <div className='space-y-4'>
-      <Alert
-        tone={publishedItems.length > 0 ? 'success' : 'info'}
-        title={
-          publishedItems.length > 0
-            ? `${publishedItems.length} published preference${publishedItems.length !== 1 ? 's' : ''} ready for schedule generation`
-            : 'No published preferences yet'
-        }
-      >
-        {publishedItems.length > 0
-          ? 'These department-approved preferences are visible to the Registrar and included when generating the term schedule.'
-          : 'Publish submitted preferences in the Submissions tab to make them available for the Registrar’s schedule generator.'}
-      </Alert>
-
-      <Card className='overflow-hidden'>
-        <CardHeader>
-          <div>
-            <CardTitle>Published department preferences</CardTitle>
-            <p className='mt-1 text-body-sm text-text-secondary'>
-              Read-only summary of approved preferences for the active term.
-            </p>
-          </div>
-        </CardHeader>
-
-        {publishedItems.length === 0 ? (
-          <EmptyState
-            className='py-14'
-            icon={Send}
-            title='Nothing published yet'
-            description='Published professor preferences will appear here once reviewed and approved.'
-          />
-        ) : (
-          <TableContainer className='rounded-none border-0'>
-            <Table aria-label='Published department preferences'>
-              <THead>
-                <TR>
-                  <TH>Professor</TH>
-                  <TH>Subject / Section</TH>
-                  <TH>Meetings</TH>
-                  <TH>Total hours</TH>
-                  <TH>Published</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {publishedItems.map((item) => {
-                  const pref = item.preference;
-                  return (
-                    <TR key={pref.id}>
-                      <TD className='font-medium'>{pref.professor_name}</TD>
-                      <TD>
-                        <div className='font-medium text-text-primary'>
-                          {pref.subject_code} · {pref.subject_title}
-                        </div>
-                        <div className='text-caption text-text-tertiary'>
-                          {pref.section_name || 'Subject preference (no section)'}
-                        </div>
-                      </TD>
-                      <TD>
-                        {pref.meetings.length === 0 ? (
-                          <span className='text-caption text-text-tertiary'>
-                            Subject preference only
-                          </span>
-                        ) : (
-                          <div className='flex flex-wrap gap-1'>
-                            {pref.meetings.map((meeting, index) => (
-                              <Badge key={index} tone='neutral' size='sm'>
-                                {MODE_LABEL[meeting.mode] ?? meeting.mode} ·{' '}
-                                {meeting.duration_slots}h
-                              </Badge>
-                            ))}
-                          </div>
-                        )}
-                      </TD>
-                      <TD className='font-medium'>{pref.total_duration}h</TD>
-                      <TD className='text-caption text-text-secondary'>
-                        {pref.published_at
-                          ? new Date(pref.published_at).toLocaleDateString()
-                          : '—'}
-                      </TD>
-                    </TR>
-                  );
-                })}
-              </TBody>
-            </Table>
-          </TableContainer>
+                      </p>
+                      <p className='truncate text-caption text-text-secondary'>
+                        {assignment.subject_code} · {assignment.subject_title}
+                      </p>
+                    </div>
+                    <Select
+                      aria-label={`Modality for ${assignment.professor_name} ${assignment.subject_code}`}
+                      value={modality}
+                      disabled={isPending}
+                      onValueChange={(value) =>
+                        handleModalityChange(
+                          assignment,
+                          value as 'synchronous' | 'asynchronous'
+                        )
+                      }
+                    >
+                      <option value='synchronous'>
+                        Synchronous (On-Campus)
+                      </option>
+                      <option value='asynchronous'>
+                        Asynchronous (Online / No Room)
+                      </option>
+                    </Select>
+                  </div>
+                );
+              })}
+            </div>
+          </>
         )}
       </Card>
     </div>
@@ -506,30 +437,99 @@ export default function DepartmentHeadDashboard() {
   const isOwnPreference = (pref: ProfessorPreferenceListItem) =>
     Boolean(me?.professor && pref.professor === me.professor.id);
 
-  const location = useLocation();
-  const navigate = useNavigate();
-  // The routed tab is derived from the URL; the other tabs are pure local
-  // state. Selecting the routed tab again clears the local override.
-  const routedTab: View = location.pathname.endsWith('/assignments')
-    ? 'assignments'
-    : 'submissions';
-  const [localTab, setLocalTab] = useState<View | null>(null);
-  const activeTab = localTab ?? routedTab;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get('tab');
+  const activeTab: View = (() => {
+    switch (rawTab) {
+      case 'submissions':
+        return 'submissions';
+      case 'qualifications':
+        return 'qualifications';
+      case 'modality':
+        return 'modality';
+      case 'published':
+        return 'submissions';
+      case 'loads':
+      case 'assignments':
+      default:
+        return 'assignments';
+    }
+  })();
 
   const handleTabChange = (next: View) => {
-    // Only non-routed tabs are remembered locally; 'assignments' is owned by
-    // the URL so back/forward navigation always wins over local state.
-    setLocalTab(next === 'assignments' || next === routedTab ? null : next);
-    if (next === 'assignments') {
-      navigate('/department-head/assignments');
-    } else if (location.pathname.endsWith('/assignments')) {
-      navigate('/department-head');
-    }
+    const slug = next === 'assignments' ? 'loads' : next;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('tab', slug);
+    setSearchParams(nextParams, { replace: true });
   };
 
   const deptList = departments.data ?? [];
   const effectiveDeptId = selectedDeptId ?? deptList[0]?.id ?? null;
+  const effectiveDept =
+    deptList.find((dept) => dept.id === effectiveDeptId) ?? null;
   const profSubjectsQuery = useProfessorSubjects(effectiveDeptId ?? undefined);
+  const { data: terms } = useTerms();
+  const { data: scheduleRuns } = useScheduleRuns();
+  const exportScheduleMutation = useExportSchedule();
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportFormat, setExportFormat] = useState<'pdf' | 'xlsx' | null>(null);
+
+  const activeTermId = useMemo(
+    () => (terms ?? []).find((t) => t.is_active)?.id ?? (terms ?? [])[0]?.id ?? null,
+    [terms]
+  );
+
+  const activeRunId = useMemo(() => {
+    const runs = scheduleRuns ?? [];
+    if (runs.length === 0) return null;
+    if (activeTermId) {
+      const termRuns = runs.filter((r) => r.term === activeTermId);
+      if (termRuns.length > 0) {
+        return termRuns[0].id;
+      }
+    }
+    return runs[0].id;
+  }, [scheduleRuns, activeTermId]);
+
+  const handleExportDepartmentSchedule = async (format: 'pdf' | 'xlsx') => {
+    if (!activeRunId) {
+      toast.addToast({
+        type: 'warning',
+        title: 'No generated schedule available to export',
+      });
+      return;
+    }
+    setExportFormat(format);
+    try {
+      const blob = await exportScheduleMutation.mutateAsync({
+        runId: activeRunId,
+        format,
+        departmentId: effectiveDeptId,
+      });
+      const deptSlug = effectiveDept
+        ? effectiveDept.name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '')
+        : 'department';
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `schedule-${deptSlug}.${format}`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+      setExportOpen(false);
+    } catch {
+      toast.addToast({
+        type: 'error',
+        title: 'Failed to export department schedule',
+      });
+    } finally {
+      setExportFormat(null);
+    }
+  };
 
   const allItems = useMemo(
     () => (submissions ?? []).flatMap((submission) => submission.items),
@@ -736,13 +736,17 @@ export default function DepartmentHeadDashboard() {
 
   const viewOptions: SegmentedOption<View>[] = [
     { value: 'submissions', label: 'Submissions', count: submittedCount },
+    { value: 'assignments', label: 'Teaching Loads' },
+    {
+      value: 'qualifications',
+      label: 'Subject Qualifications',
+      count: profSubjectsQuery.data?.length,
+    },
     {
       value: 'modality',
       label: 'Sync / Async Modality',
       count: profSubjectsQuery.data?.length,
     },
-    { value: 'assignments', label: 'Faculty Assignments' },
-    { value: 'published', label: 'Published Summary', count: publishedCount },
   ];
 
   const statusOptions: SegmentedOption<StatusFilter>[] = [
@@ -755,8 +759,19 @@ export default function DepartmentHeadDashboard() {
   return (
     <section className='w-full space-y-6'>
       <PageHeader
-        title='Department Head Dashboard'
-        description='Review professor preferences, configure course delivery modality, and manage faculty assignments.'
+        title='Department Assignments'
+        description='Step 1: Review Preferences → Step 2: Assign Teaching Loads → Step 3: Submit to Registrar'
+        actions={
+          <Button
+            size='sm'
+            variant='secondary'
+            icon={<Download size={14} aria-hidden='true' />}
+            disabled={!activeRunId || exportFormat !== null}
+            onClick={() => setExportOpen(true)}
+          >
+            Export
+          </Button>
+        }
       />
 
       <SegmentedControl
@@ -767,7 +782,13 @@ export default function DepartmentHeadDashboard() {
         className='w-full sm:w-fit'
       />
 
-      {activeTab === 'assignments' && <DepartmentCreateAssignment />}
+      {activeTab === 'assignments' && (
+        <DepartmentCreateAssignment section='loads' />
+      )}
+
+      {activeTab === 'qualifications' && (
+        <DepartmentCreateAssignment section='qualifications' />
+      )}
 
       {activeTab === 'modality' && (
         <ModalityPanel
@@ -777,13 +798,6 @@ export default function DepartmentHeadDashboard() {
           selectedDeptId={selectedDeptId}
           onSelectDept={setSelectedDeptId}
           effectiveDeptId={effectiveDeptId}
-        />
-      )}
-
-      {activeTab === 'published' && (
-        <PublishedSummaryPanel
-          isLoading={isLoading}
-          publishedItems={publishedItems}
         />
       )}
 
@@ -1307,6 +1321,48 @@ export default function DepartmentHeadDashboard() {
             )}
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={exportOpen}
+        onClose={() => {
+          if (!exportFormat) setExportOpen(false);
+        }}
+        title='Export department schedule'
+        description={
+          effectiveDept
+            ? `Exporting ${effectiveDept.name}. Choose a format to download.`
+            : 'Choose a format to download your department schedule.'
+        }
+        size='sm'
+        footer={
+          <Button
+            variant='secondary'
+            onClick={() => setExportOpen(false)}
+            disabled={exportFormat !== null}
+          >
+            Cancel
+          </Button>
+        }
+      >
+        <div className='grid gap-2'>
+          <Button
+            variant='secondary'
+            onClick={() => handleExportDepartmentSchedule('pdf')}
+            loading={exportFormat === 'pdf'}
+            disabled={exportFormat !== null}
+          >
+            PDF
+          </Button>
+          <Button
+            variant='secondary'
+            onClick={() => handleExportDepartmentSchedule('xlsx')}
+            loading={exportFormat === 'xlsx'}
+            disabled={exportFormat !== null}
+          >
+            Excel (XLSX)
+          </Button>
+        </div>
       </Modal>
 
       <ConfirmDialog

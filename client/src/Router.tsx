@@ -11,6 +11,7 @@ import TeacherAssignmentPage from './pages/teacher/TeacherAssignmentPage';
 import TeacherAssingmentDetailPage from './pages/teacher/TeacherAssingmentDetailPage';
 import ProfessorPreferenceDashboard from './pages/teacher/ProfessorPreferenceDashboard';
 import DepartmentHeadDashboard from './pages/department-head/DepartmentHeadDashboard';
+import DepartmentHeadOverviewPage from './pages/department-head/DepartmentHeadOverviewPage';
 
 import TeacherRoomPage from './pages/teacher/TeacherRoomPage';
 import TeacherRoomDetailPage from './pages/teacher/TeacherRoomDetailPage';
@@ -23,6 +24,7 @@ import RegistrarTeacherList from './pages/registrar/RegistrarCreateSchedule';
 import RegistrarTeacherAssignment from './pages/registrar/RegistrarTeacherAssignment';
 import RegistrarTimetablePage from './pages/registrar/RegistrarTimetablePage';
 import RegistrarMasterDataPage from './pages/registrar/RegistrarMasterDataPage';
+import ImportArchivePage from './pages/registrar/ImportArchivePage';
 import EngineTestPage from './pages/registrar/EngineTestPage';
 import AccountSettingsPage from './pages/settings/AccountSettingsPage';
 import { RequireAuth } from './components/shared/RequireAuth';
@@ -155,6 +157,14 @@ const Router = createBrowserRouter([
         ),
       },
       {
+        path: 'import-archive',
+        element: (
+          <RequireAuth requiredRole='registrar'>
+            <ImportArchivePage />
+          </RequireAuth>
+        ),
+      },
+      {
         path: 'teachers',
         element: (
           <RequireAuth requiredRole='registrar'>
@@ -179,12 +189,16 @@ const Router = createBrowserRouter([
         ),
       },
       {
-        path: 'timetable',
+        path: 'schedules',
         element: (
           <RequireAuth requiredRole='registrar'>
             <RegistrarTimetablePage />
           </RequireAuth>
         ),
+      },
+      {
+        path: 'timetable',
+        element: <Navigate to='/registrar/schedules' replace />,
       },
       {
         path: 'master-data',
@@ -206,7 +220,7 @@ const Router = createBrowserRouter([
     children: [
       {
         index: true,
-        element: <DepartmentHeadDashboard />,
+        element: <DepartmentHeadOverviewPage />,
       },
       {
         path: 'assignments',
@@ -224,20 +238,21 @@ const Router = createBrowserRouter([
         ),
       },
       {
-        path: 'my-schedules',
+        path: 'schedules',
         element: (
-          <RequireAuth
-            requiredRole='department_head'
-            requireProfessorProfile
-          >
-            <TeacherSchedulesPage />
+          <RequireAuth requiredRole='department_head'>
+            <TeacherSchedulesPage isDepartmentHeadView />
           </RequireAuth>
         ),
       },
       {
-        // Legacy PR #85 link; the dashboard is the submissions view now.
+        path: 'my-schedules',
+        element: <Navigate to='/department-head/schedules' replace />,
+      },
+      {
+        // Legacy PR #85 link; route to the submissions tab in Assignments.
         path: 'submissions',
-        element: <Navigate to='/department-head' replace />,
+        element: <Navigate to='/department-head/assignments?tab=submissions' replace />,
       },
     ],
   },

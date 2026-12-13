@@ -4,9 +4,11 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, KeyRound, Mail, Shield, User } from 'lucide-react';
 import { useMe } from '../../hooks/useAuth';
+import { PasswordInput } from '../../components/ui';
 import type { User as AppUser } from '../../types/Types';
 import { useToast } from '../../hooks/useToast';
 import { accountService } from '../../services/Account.service';
+import { apiErrorMessage } from '../../services/http';
 import { dashboardPathFor } from '../../utils/dashboardRoute';
 
 const ROLE_LABELS: Record<string, string> = {
@@ -39,6 +41,22 @@ export default function AccountSettingsPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (newPassword.length < 8) {
+      toast.addToast({
+        type: 'error',
+        title: 'Password too short.',
+        description: 'Use at least 8 characters.',
+      });
+      return;
+    }
+    if (/^\d+$/.test(newPassword)) {
+      toast.addToast({
+        type: 'error',
+        title: 'Password too simple.',
+        description: 'Your password cannot be entirely numeric.',
+      });
+      return;
+    }
     if (newPassword !== confirmPassword) {
       toast.addToast({
         type: 'error',
@@ -50,7 +68,11 @@ export default function AccountSettingsPage() {
 
     setIsSubmitting(true);
     try {
-      const result = await accountService.changePassword(oldPassword, newPassword);
+      const result = await accountService.changePassword(
+        oldPassword,
+        newPassword,
+        confirmPassword
+      );
       toast.addToast({ type: 'success', title: result.detail });
       setOldPassword('');
       setNewPassword('');
@@ -59,7 +81,7 @@ export default function AccountSettingsPage() {
       toast.addToast({
         type: 'error',
         title: 'Could not update password.',
-        description: error instanceof Error ? error.message : undefined,
+        description: apiErrorMessage(error) || undefined,
       });
     } finally {
       setIsSubmitting(false);
@@ -136,41 +158,41 @@ export default function AccountSettingsPage() {
             <span className='text-body-sm font-medium text-text-secondary'>
               Current password
             </span>
-            <input
-              type='password'
+            <PasswordInput
               autoComplete='current-password'
               required
               value={oldPassword}
               onChange={(event) => setOldPassword(event.target.value)}
-              className='h-10 rounded-control border border-border bg-surface px-3 text-body-sm text-text-primary outline-none transition-colors focus:border-apple-green-400 focus:ring-2 focus:ring-apple-green-100'
+              className='h-10 text-body-sm'
             />
           </label>
           <label className='flex flex-col gap-1.5'>
             <span className='text-body-sm font-medium text-text-secondary'>
               New password
             </span>
-            <input
-              type='password'
+            <PasswordInput
               autoComplete='new-password'
               required
               minLength={8}
               value={newPassword}
               onChange={(event) => setNewPassword(event.target.value)}
-              className='h-10 rounded-control border border-border bg-surface px-3 text-body-sm text-text-primary outline-none transition-colors focus:border-apple-green-400 focus:ring-2 focus:ring-apple-green-100'
+              className='h-10 text-body-sm'
             />
+            <span className='text-caption text-text-tertiary'>
+              At least 8 characters, not entirely numeric.
+            </span>
           </label>
           <label className='flex flex-col gap-1.5'>
             <span className='text-body-sm font-medium text-text-secondary'>
               Confirm new password
             </span>
-            <input
-              type='password'
+            <PasswordInput
               autoComplete='new-password'
               required
               minLength={8}
               value={confirmPassword}
               onChange={(event) => setConfirmPassword(event.target.value)}
-              className='h-10 rounded-control border border-border bg-surface px-3 text-body-sm text-text-primary outline-none transition-colors focus:border-apple-green-400 focus:ring-2 focus:ring-apple-green-100'
+              className='h-10 text-body-sm'
             />
           </label>
         </div>

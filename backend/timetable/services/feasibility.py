@@ -12,12 +12,30 @@ from timetable.models import (
 from users.models import Professors as ProfessorsModel
 
 
-def _get_meeting_counts(term: AcademicTerm) -> Dict[str, int]:
+def _dept_assignments(term: AcademicTerm, department=None):
+    qs = Assignment.objects.filter(
+        term=term,
+        section__is_active=True,
+        subject__is_active=True,
+        prof__user__is_active=True,
+    )
+    if department is not None:
+        from timetable.services.auto_assign import programs_for_department
+
+        programs = programs_for_department(department.name)
+        q = Q(prof__department_id=department.id)
+        if programs:
+            q |= Q(section__program__in=programs)
+        qs = qs.filter(q)
+    return qs
+
+
+def _get_meeting_counts(term: AcademicTerm, department=None) -> Dict[str, int]:
     """Count meetings by mode for the given term."""
-    assignments = Assignment.objects.filter(term=term).select_related(
+    assignments = _dept_assignments(term, department).select_related(
         'prof', 'subject', 'section'
     ).prefetch_related('meetings')
-    
+
     counts = {'lab': 0, 'sync': 0, 'async': 0, 'total': 0}
     for assignment in assignments:
         for slot in assignment.meetings.all():
@@ -28,7 +46,7 @@ def _get_meeting_counts(term: AcademicTerm) -> Dict[str, int]:
 
 def _get_room_counts() -> Dict[str, int]:
     """Count rooms by type."""
-    rooms = Room.objects.all()
+    rooms = Room.objects.filter(is_active=True)
     counts = {'laboratory': 0, 'lecture': 0, 'general': 0, 'total': 0}
     for room in rooms:
         counts[room.room_type] = counts.get(room.room_type, 0) + 1
@@ -36,7 +54,7 @@ def _get_room_counts() -> Dict[str, int]:
     return counts
 
 
-def _get_professor_loads(term: AcademicTerm) -> Dict[int, Dict[str, Any]]:
+def _get_professor_loads(term: AcademicTerm, department=None) -> Dict[int, Dict[str, Any]]:
     """Get current professor loads for the term."""
     loads = defaultdict(lambda: {
         'weekly_hours': 0,
@@ -46,66 +64,63 @@ def _get_professor_loads(term: AcademicTerm) -> Dict[int, Dict[str, Any]]:
         'department': None,
         'availability_windows': defaultdict(list),
     })
-    
-    # Get professors with assignments in this term
-    profs = ProfessorsModel.objects.filter(
-        assignments__term=term
-    ).distinct().select_related('department')
-    
-    for prof in profs:
-        loads[prof.id]['max_daily'] = prof.max_daily_hours or 8
-        loads[prof.id]['max_consecutive'] = prof.max_consecutive or 4
-        loads[prof.id]['department'] = prof.department_id
-    
+
     # Add assignment hours
-    assignments = Assignment.objects.filter(term=term).select_related(
-        'prof', 'section'
+    assignments = _dept_assignments(term, department).select_related(
+        'prof__department', 'section'
     ).prefetch_related('meetings')
-    
+    prof_ids = set()
     for assignment in assignments:
-        prof_id = assignment.prof_id
+        prof_ids.add(assignment.prof_id)
+        prof = assignment.prof
+        loads[assignment.prof_id]['max_daily'] = prof.max_daily_hours or 8
+        loads[assignment.prof_id]['max_consecutive'] = prof.max_consecutive or 4
+        loads[assignment.prof_id]['department'] = prof.department_id
         for slot in assignment.meetings.all():
-            duration = slot.duration_slots  # hours (1 slot = 1 hour)
-            loads[prof_id]['weekly_hours'] += duration
-            # We'll estimate daily distribution later
-    
-    # Add availability windows
-    windows = AvailabilityWindow.objects.filter(
-        prof__assignments__term=term
-    ).distinct()
-    
+            loads[assignment.prof_id]['weekly_hours'] += slot.duration_slots
+
+    windows = AvailabilityWindow.objects.filter(prof_id__in=prof_ids).distinct()
     for window in windows:
-        prof_id = window.prof_id
-        loads[prof_id]['availability_windows'][window.day].append({
+        loads[window.prof_id]['availability_windows'][window.day].append({
             'start': window.start_time,
             'end': window.end_time,
             'is_preferred': window.is_preferred,
         })
-    
+
     return dict(loads)
 
 
 def _get_room_capacities_by_type() -> Dict[str, List[int]]:
     """Get room capacities grouped by type."""
     capacities = defaultdict(list)
-    for room in Room.objects.all():
+    for room in Room.objects.filter(is_active=True):
         capacities[room.room_type].append(room.capacity)
     return {k: sorted(v, reverse=True) for k, v in capacities.items()}
 
 
-def _get_section_requirements(term: AcademicTerm) -> List[Dict[str, Any]]:
+def _get_section_requirements(term: AcademicTerm, department=None) -> List[Dict[str, Any]]:
     """Get all section requirements (from SectionSubject) for the term."""
     from catalog.models import SectionSubject
-    
+
     requirements = []
     section_subjects = SectionSubject.objects.filter(
         Q(section__term=term) | Q(section__term__isnull=True),
         Q(term=term) | Q(term__isnull=True),
+        is_active=True,
         section__is_active=True,
         subject__is_active=True,
     ).filter(
         Q(subject__semester__isnull=True) | Q(subject__semester=term.semester)
     ).select_related('section', 'subject')
+    if department is not None:
+        from timetable.services.auto_assign import programs_for_department
+
+        programs = programs_for_department(department.name)
+        section_subjects = (
+            section_subjects.filter(section__program__in=programs)
+            if programs
+            else section_subjects.none()
+        )
     
     for ss in section_subjects:
         requirements.append({
@@ -133,7 +148,7 @@ def _get_professor_qualifications(term: AcademicTerm) -> Dict[int, List[int]]:
     return dict(quals)
 
 
-def check_feasibility(term: AcademicTerm) -> Dict[str, Any]:
+def check_feasibility(term: AcademicTerm, department=None) -> Dict[str, Any]:
     """
     Run comprehensive feasibility checks for schedule generation.
     
@@ -146,11 +161,11 @@ def check_feasibility(term: AcademicTerm) -> Dict[str, Any]:
     bottlenecks = []
     
     # Get data
-    meeting_counts = _get_meeting_counts(term)
+    meeting_counts = _get_meeting_counts(term, department=department)
     room_counts = _get_room_counts()
-    prof_loads = _get_professor_loads(term)
+    prof_loads = _get_professor_loads(term, department=department)
     room_capacities = _get_room_capacities_by_type()
-    requirements = _get_section_requirements(term)
+    requirements = _get_section_requirements(term, department=department)
     qualifications = _get_professor_qualifications(term)
     
     # --- 1. Lab room shortage (Critical) ---
@@ -281,7 +296,7 @@ def check_feasibility(term: AcademicTerm) -> Dict[str, Any]:
     # --- 5. Department matching ---
     # Check if professors have rooms in their department
     dept_rooms = defaultdict(list)
-    for room in Room.objects.all():
+    for room in Room.objects.filter(is_active=True):
         if room.department_id:
             dept_rooms[room.department_id].append(room.id)
     
@@ -306,7 +321,7 @@ def check_feasibility(term: AcademicTerm) -> Dict[str, Any]:
     # SectionSubject rows may include curriculum electives that no professor
     # has been assigned yet.
     assignment_subjects = set(
-        Assignment.objects.filter(term=term).values_list("subject_id", flat=True)
+        _dept_assignments(term, department).values_list("subject_id", flat=True)
     )
     required_subjects = assignment_subjects or {
         req['subject_id'] for req in requirements

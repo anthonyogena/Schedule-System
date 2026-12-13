@@ -92,6 +92,35 @@ def _trap_scenario():
     return Scenario(rooms=rooms, meetings=meetings, availability=availability)
 
 
+def _dense_three_hour_scenario():
+    """3h blocks with max_consecutive=5: two adjacent blocks are a 6h run.
+
+    The cap forces a 1h gap between a professor's 3h meetings, so a schedule
+    that packs them back-to-back must be rejected, not persisted.
+    """
+    rooms = [_room(rid, 40) for rid in (1, 2, 3)]
+    meetings = []
+    mid = 1
+    for prof_id in (1, 2, 3, 4):
+        for section_id in (1, 2):
+            meetings.append(
+                _meeting(mid, prof_id=prof_id, section_id=section_id, duration=3)
+            )
+            mid += 1
+    availability = [
+        Availability(prof_id=prof_id, day=day, start=7 * 60, end=19 * 60)
+        for prof_id in (1, 2, 3, 4)
+        for day in range(5)
+    ]
+    return Scenario(
+        rooms=rooms,
+        meetings=meetings,
+        availability=availability,
+        prof_daily_hours={prof_id: 10 for prof_id in (1, 2, 3, 4)},
+        prof_max_consecutive={prof_id: 5 for prof_id in (1, 2, 3, 4)},
+    )
+
+
 class GreedyEngineTests(SimpleTestCase):
     def test_greedy_places_everything_on_loose_scenario(self):
         scenario = _loose_scenario()
@@ -187,6 +216,12 @@ class MinConflictsEngineTests(SimpleTestCase):
 
         self.assertFalse(any("double-booked" in v for v in result.violations))
         self.assertTrue(result.unplaced)
+
+    def test_min_conflicts_keeps_max_consecutive_on_three_hour_blocks(self):
+        result = run("min_conflicts", _dense_three_hour_scenario(), seed=0)
+
+        self.assertEqual(result.violations, [])
+        self.assertEqual(len(result.classes), 8)
 
 
 class ConstraintValidationTests(SimpleTestCase):
@@ -440,4 +475,49 @@ class RoomTypeTests(SimpleTestCase):
     def test_lab_in_general_room_is_not_a_legal_room(self):
         scenario = _room_type_scenario("lab", "R201")
         self.assertEqual(legal_rooms(scenario, scenario.meetings[0]), [])
+
+    def test_async_meeting_skips_room_and_does_not_block_sync_slot(self):
+        # One room, one 2-hour window, same professor & section has both sync and async.
+        # Async gets room_id=None and must not block the sync meeting in that window.
+        scenario = Scenario(
+            rooms=[RoomRef(id=1, name="Lecture 1", capacity=40, department="CS")],
+            meetings=[
+                Meeting(
+                    meeting_id=1,
+                    assignment_id=1,
+                    prof_id=1,
+                    prof_label="Prof A",
+                    subject_label="COSC 50",
+                    section_id=10,
+                    section_name="BSCS 1-A",
+                    section_headcount=30,
+                    duration_slots=2,
+                    department="CS",
+                    mode="async",
+                ),
+                Meeting(
+                    meeting_id=2,
+                    assignment_id=2,
+                    prof_id=1,
+                    prof_label="Prof A",
+                    subject_label="COSC 60",
+                    section_id=10,
+                    section_name="BSCS 1-A",
+                    section_headcount=30,
+                    duration_slots=2,
+                    department="CS",
+                    mode="sync",
+                ),
+            ],
+            availability=[Availability(prof_id=1, day=0, start=8 * 60, end=10 * 60)],
+            day_ranges={0: (7 * 60, 19 * 60)},
+        )
+        for algorithm in ("greedy", "min_conflicts", "backtracking"):
+            with self.subTest(algorithm=algorithm):
+                result = run(algorithm, scenario, seed=0)
+                self.assertTrue(result.feasible, result.violations)
+                self.assertEqual(len(result.classes), 2)
+                by_id = {c.meeting_id: c for c in result.classes}
+                self.assertIsNone(by_id[1].room_id)
+                self.assertEqual(by_id[2].room_id, 1)
 

@@ -34,9 +34,6 @@ export default function DashboardCourseCard({
               Section {schedule.section_name}
             </span>
           </div>
-          <p className='mt-1 line-clamp-2 break-words text-caption text-text-secondary max-sm:hidden sm:text-body-sm'>
-            {schedule.assignment_label}
-          </p>
         </div>
         <Badge tone='green' className='self-start'>
           {schedule.mode_display}
@@ -88,7 +85,7 @@ export default function DashboardCourseCard({
               Room
             </p>
             <p className='text-body-sm text-text-primary'>
-              {schedule.room_name}
+              {schedule.room_name || 'Online / Asynchronous'}
             </p>
           </div>
         </div>

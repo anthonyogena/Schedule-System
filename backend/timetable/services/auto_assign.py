@@ -2,7 +2,7 @@ from django.db import transaction
 from django.db.models import Q, Sum
 
 from catalog.models import ProfessorSubject, SectionSubject
-from users.models import ProfessorPreference
+from users.models import ProfessorPreference, Professors
 
 from ..models import Assignment, AvailabilityWindow, MeetingSlot
 
@@ -314,6 +314,57 @@ def _qualified_professors(
     return candidates
 
 
+def _subject_departments(subject_id):
+    """Departments that claim a subject, derived from its ProfessorSubject links.
+
+    Subjects carry no department field, so the qualification links are the only
+    source of truth for "same department" fallback eligibility.
+    """
+    return set(
+        ProfessorSubject.objects.filter(subject_id=subject_id)
+        .exclude(professor__department__isnull=True)
+        .values_list("professor__department_id", flat=True)
+    )
+
+
+def _department_fallback_professors(
+    requirement,
+    loads,
+    department=None,
+    availability_hours=None,
+    longest_window_hours=None,
+    needed_slot_hours=0,
+):
+    """Tier 2: any active professor in the subject's department, least-loaded first."""
+    availability_hours = availability_hours or {}
+    longest_window_hours = longest_window_hours or {}
+    department_ids = _subject_departments(requirement.subject_id)
+    if not department_ids:
+        return []
+
+    professors = Professors.objects.filter(
+        user__is_active=True, department_id__in=department_ids
+    ).select_related("user", "department")
+    if department is not None:
+        professors = professors.filter(department=department)
+
+    candidates = []
+    for professor in professors:
+        # Tier 2 is a capacity fallback: it requires real availability windows.
+        if professor.id not in availability_hours:
+            continue
+        if loads.get(professor.id, 0) >= _effective_cap(professor, availability_hours):
+            continue
+        longest_window = longest_window_hours.get(professor.id)
+        if longest_window is not None and needed_slot_hours > longest_window:
+            continue
+        # Score 0 for everyone so the sort below is purely least-loaded first.
+        candidates.append((0, loads.get(professor.id, 0), professor.id, professor))
+
+    candidates.sort()
+    return candidates
+
+
 def _pick_candidate(
     candidates,
     loads,
@@ -369,7 +420,9 @@ def _score_professor(
 
 
 @transaction.atomic
-def auto_assign_professors(term, replace_auto=False, department=None):
+def auto_assign_professors(
+    term, replace_auto=False, department=None, section_ids=None, subject_ids=None
+):
     if replace_auto:
         stale = Assignment.objects.filter(
             term=term,
@@ -389,6 +442,7 @@ def auto_assign_professors(term, replace_auto=False, department=None):
         SectionSubject.objects.filter(
             Q(section__term=term) | Q(section__term__isnull=True),
             Q(term=term) | Q(term__isnull=True),
+            is_active=True,
             section__is_active=True,
             subject__is_active=True,
         )
@@ -402,6 +456,20 @@ def auto_assign_professors(term, replace_auto=False, department=None):
         requirements = (
             requirements.filter(section__program__in=programs)
             if programs
+            else requirements.none()
+        )
+
+    # Import-batch scope: an empty scope must mean "nothing", never "everything".
+    if section_ids is not None:
+        requirements = (
+            requirements.filter(section_id__in=section_ids)
+            if section_ids
+            else requirements.none()
+        )
+    elif subject_ids is not None:
+        requirements = (
+            requirements.filter(subject_id__in=subject_ids)
+            if subject_ids
             else requirements.none()
         )
 
@@ -451,6 +519,24 @@ def auto_assign_professors(term, replace_auto=False, department=None):
         )
 
         if professor is None:
+            # Tier 1 is exhausted for this requirement; fall back to any active
+            # professor in the subject's own department before giving up.
+            professor = _pick_candidate(
+                _department_fallback_professors(
+                    requirement,
+                    loads,
+                    department=department,
+                    availability_hours=availability_hours,
+                    longest_window_hours=longest_window_hours,
+                    needed_slot_hours=max(lec_hours, lab_hours),
+                ),
+                loads,
+                needed_hours,
+                availability_hours,
+                availability_ledger,
+            )
+
+        if professor is None:
             unassigned.append(
                 {
                     "section_id": requirement.section_id,
@@ -458,7 +544,7 @@ def auto_assign_professors(term, replace_auto=False, department=None):
                     "subject_id": requirement.subject_id,
                     "subject_code": requirement.subject.code,
                     "subject_title": requirement.subject.title,
-                    "reason": "No qualified professor with capacity.",
+                    "reason": "No qualified or same-department professor with capacity.",
                 }
             )
             continue

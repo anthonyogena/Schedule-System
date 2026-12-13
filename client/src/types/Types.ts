@@ -132,6 +132,7 @@ export interface Room {
   building: string;
   room_type: string;
   room_type_display?: string;
+  is_active?: boolean;
 }
 
 export interface Department {
@@ -163,6 +164,7 @@ export interface SectionSubject {
   subject_code: string;
   subject_title: string;
   term: number | null;
+  is_active?: boolean;
 }
 
 export interface AutoAssignResult {
@@ -213,10 +215,18 @@ export interface AcademicTerm {
   created_at: string;
 }
 
+export interface CoursePrerequisite {
+  id: number;
+  code: string;
+  title: string;
+}
+
 export interface Course {
   id: number;
   code: string;
   title: string;
+  description?: string;
+  prerequisites?: CoursePrerequisite[];
   units: string;
   lec_hours: number;
   lab_hours: number;
@@ -263,6 +273,7 @@ export interface CourseAssignmentDetail {
   meetings: CourseAssignmentMeeting[];
   prof_name: string;
   subject_label: string;
+  subject_description?: string;
   section_name: string;
   section_headcount: number;
   source?: 'manual' | 'auto';
@@ -278,7 +289,9 @@ export interface Schedule {
   subject_id?: number;
   section_id: number;
   section_name: string;
+  section_program?: string | null;
   subject_label: string;
+  subject_description?: string;
   room: number | null;
   room_name: string | null;
   day: number;
@@ -409,6 +422,9 @@ export interface GenerateSchedulePayload {
   algorithm: 'greedy' | 'min_conflicts' | 'backtracking';
   time_limit_s?: number;
   term_id?: number;
+  auto_assign?: boolean;
+  import_batch_id?: number | null;
+  department_id?: number | null;
 }
 
 export interface UnplacedMeeting {
@@ -431,11 +447,24 @@ export interface UnplacedOption {
   end_time: string;
   room_id: number | null;
   room_name: string;
+  prof_id?: number | null;
+  labels?: string[];
+}
+
+export interface AlternateProfessorOption {
+  prof_id: number;
+  prof_label: string;
+  department: string;
+  /** Has a ProfessorSubject preference link for this subject (Tier 1). */
+  is_preferred: boolean;
+  options: UnplacedOption[];
 }
 
 export interface UnplacedOptionsResponse {
   meeting: UnplacedMeeting;
   options: UnplacedOption[];
+  relaxed_options: UnplacedOption[];
+  alternate_professors: AlternateProfessorOption[];
   general_available: boolean;
 }
 
@@ -458,6 +487,28 @@ export interface GenerateScheduleResponse {
   violations: string[];
   warnings?: string[];
   unplaced: UnplacedMeeting[];
+  auto_assign?: AutoAssignResult;
+  import_batch_id?: number | null;
+  import_batch_filename?: string;
+  department_id?: number | null;
+  department_name?: string;
+  preserved_other_classes?: number;
+  merged_into_existing_run?: boolean;
+}
+
+export interface DepartmentLoadSubmission {
+  department_id: number;
+  department_name: string;
+  term_id: number | null;
+  status: 'draft' | 'submitted' | 'locked';
+  assignment_count: number;
+  professor_count?: number;
+  has_programs?: boolean;
+  submitted_by_name: string | null;
+  submitted_at: string | null;
+  locked_by_name: string | null;
+  locked_at: string | null;
+  notes: string;
 }
 
 export interface ScheduledClass {
@@ -482,6 +533,7 @@ export interface CreateAssignmentPayload {
   course: number;
   section: number;
   type: 'sync' | 'lab' | 'async';
+  duration_slots?: number;
 }
 
 export interface ProfessorAssignment {
@@ -515,7 +567,7 @@ export interface PublicClass {
   start_time: string;
   end_time: string;
   duration_slots: number;
-  subject: { code: string; title: string };
+  subject: { code: string; title: string; description?: string };
   section: { id: number; name: string; program: string | null; year_level: number | null };
   room: { id: number; name: string; building: string } | null;
   professor: { id: number; name: string; department: string | null };
@@ -543,6 +595,7 @@ export interface ProfessorPreference {
   subject: number;
   subject_code: string;
   subject_title: string;
+  subject_description?: string;
   section: number | null;
   section_name: string | null;
   term: number;
@@ -564,6 +617,7 @@ export interface ProfessorPreferenceListItem {
   subject: number;
   subject_code: string;
   subject_title: string;
+  subject_description?: string;
   section: number | null;
   section_name: string | null;
   term: number;

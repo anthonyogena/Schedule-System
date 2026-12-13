@@ -64,15 +64,17 @@ export function invalidateScheduleData(
 export function useSchedules(opts?: {
   teacherId?: number;
   departmentId?: number | null;
+  scope?: 'department' | 'personal';
   poll?: boolean;
   enabled?: boolean;
 }) {
   const teacherId = opts?.teacherId;
   const departmentId = opts?.departmentId;
+  const scope = opts?.scope;
 
   return useQuery({
-    queryKey: ['schedules', teacherId, departmentId ?? null],
-    queryFn: () => scheduleService.getSchedules(teacherId, departmentId),
+    queryKey: ['schedules', teacherId, departmentId ?? null, scope ?? null],
+    queryFn: () => scheduleService.getSchedules(teacherId, departmentId, scope),
     enabled: opts?.enabled ?? true,
     refetchInterval: opts?.poll ? 3000 : false,
   });
@@ -155,6 +157,16 @@ export function useActivateTerm() {
   });
 }
 
+export function useDeleteTerm() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => scheduleService.deleteTerm(id),
+    onSuccess: () => {
+      invalidateTermDependents(queryClient);
+    },
+  });
+}
+
 export function useCourses(opts?: {
   departmentId?: number;
   includeInactive?: boolean;
@@ -193,11 +205,13 @@ export function useRoomTypes(opts?: { enabled?: boolean }) {
 }
 
 export function useRooms(opts?: {
+  includeInactive?: boolean;
   enabled?: boolean;
 }) {
+  const includeInactive = opts?.includeInactive;
   return useQuery({
-    queryKey: ['rooms'],
-    queryFn: () => scheduleService.getRooms(),
+    queryKey: ['rooms', includeInactive ?? false],
+    queryFn: () => scheduleService.getRooms(includeInactive),
     enabled: opts?.enabled ?? true,
   });
 }
@@ -457,9 +471,93 @@ export function useCreateAssignment() {
         'registrar-course-assignments',
         'schedules',
         'registrar-all-schedules',
+        'department-load-submissions',
       ]) {
         queryClient.invalidateQueries({ queryKey: [key] });
       }
+    },
+  });
+}
+
+export function useUpdateAssignment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      payload,
+    }: {
+      id: number;
+      payload: Partial<{
+        prof: number;
+        subject: number;
+        section: number;
+        term: number;
+        meetings: {
+          order: number;
+          mode: 'sync' | 'lab' | 'async';
+          duration_slots: number;
+        }[];
+      }>;
+    }) => scheduleService.updateAssignment(id, payload),
+    onSuccess: () => {
+      for (const key of [
+        'registrar-all-assignments',
+        'all-assignments',
+        'course-assignments',
+        'registrar-course-assignments',
+        'schedules',
+        'registrar-all-schedules',
+        'department-load-submissions',
+      ]) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    },
+  });
+}
+
+export function useDeleteAssignment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => scheduleService.deleteAssignment(id),
+    onSuccess: () => {
+      for (const key of [
+        'registrar-all-assignments',
+        'all-assignments',
+        'course-assignments',
+        'registrar-course-assignments',
+        'schedules',
+        'registrar-all-schedules',
+        'department-load-submissions',
+      ]) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    },
+  });
+}
+
+export function useDepartmentLoadSubmissions(termId?: number | null) {
+  return useQuery({
+    queryKey: ['department-load-submissions', termId ?? null],
+    queryFn: () => scheduleService.getDepartmentLoadSubmissions(termId),
+  });
+}
+
+export function useUpdateDepartmentLoadSubmissionStatus() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      departmentId,
+      payload,
+    }: {
+      departmentId: number;
+      payload: {
+        term_id?: number | null;
+        action: 'submit' | 'reopen' | 'lock' | 'unlock';
+        notes?: string;
+      };
+    }) => scheduleService.updateDepartmentLoadSubmissionStatus(departmentId, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['department-load-submissions'] });
     },
   });
 }
@@ -512,6 +610,18 @@ export function useRollbackImportBatch() {
       ]) {
         queryClient.invalidateQueries({ queryKey: [key] });
       }
+    },
+  });
+}
+
+export function useDeleteImportBatch() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (batchId: number) =>
+      scheduleService.deleteImportBatch(batchId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['import-batches'] });
     },
   });
 }
@@ -640,6 +750,7 @@ export function useUpdateRoom() {
         department: number | null;
         building: string;
         room_type: string;
+        is_active: boolean;
       }>;
     }) => scheduleService.updateRoom(id, payload),
     onSuccess: () => {
@@ -666,9 +777,12 @@ export function useCreateSubject() {
     mutationFn: (payload: {
       code: string;
       title: string;
+      description?: string;
+      prerequisite_ids?: number[];
       units: number;
       lec_hours?: number;
       lab_hours?: number;
+      semester?: 1 | 2 | 3 | null;
     }) => scheduleService.createSubject(payload),
     onSuccess: () => {
       invalidateScheduleData(queryClient);
@@ -693,6 +807,8 @@ export function useUpdateSubject() {
       payload: Partial<{
         code: string;
         title: string;
+        description: string;
+        prerequisite_ids: number[];
         units: number;
         lec_hours: number;
         lab_hours: number;
@@ -742,7 +858,7 @@ export function useCreateSection() {
       headcount: number;
       program?: string | null;
       year_level?: number | null;
-      term_id?: number | null;
+      term?: number | null;
     }) => scheduleService.createSection(payload),
     onSuccess: () => {
       invalidateScheduleData(queryClient);
@@ -1046,11 +1162,40 @@ export function useDeleteProfessorSubject(departmentId: number) {
   });
 }
 
-export function useSectionSubjects(sectionId?: number) {
+export function useSectionSubjects(opts?: {
+  sectionId?: number;
+  includeInactive?: boolean;
+}) {
+  const sectionId = opts?.sectionId;
+  const includeInactive = opts?.includeInactive;
   return useQuery({
-    queryKey: ['section-subjects', sectionId],
-    queryFn: () => scheduleService.getSectionSubjects(sectionId),
-    enabled: Boolean(sectionId),
+    queryKey: ['section-subjects', sectionId ?? null, includeInactive ?? false],
+    queryFn: () => scheduleService.getSectionSubjects(sectionId, includeInactive),
+  });
+}
+
+export function useUpdateSectionSubject() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      payload,
+    }: {
+      id: number;
+      payload: Partial<{ is_active: boolean }>;
+    }) => scheduleService.updateSectionSubject(id, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['section-subjects'] });
+      for (const key of [
+        'all-assignments',
+        'registrar-all-assignments',
+        'schedules',
+        'registrar-all-schedules',
+        'schedule-runs',
+      ]) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    },
   });
 }
 
@@ -1171,6 +1316,7 @@ export function useExportSchedule() {
     mutationFn: (params: {
       runId: number;
       format: string;
+      departmentId?: number | null;
     }) => scheduleService.exportSchedule(params),
   });
 }

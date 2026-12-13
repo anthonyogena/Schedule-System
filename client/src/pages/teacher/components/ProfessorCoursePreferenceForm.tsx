@@ -459,6 +459,11 @@ export default function ProfessorCoursePreferenceForm({
                 (sum, meeting) => sum + meeting.duration_slots,
                 0
               );
+              const subjectDescription = (
+                pref.subject_description ??
+                courses.find((course) => course.id === pref.subject)?.description ??
+                ''
+              ).trim();
 
               return (
                 <div
@@ -484,6 +489,11 @@ export default function ProfessorCoursePreferenceForm({
                         <span className='block truncate text-body-sm font-medium text-text-primary'>
                           {pref.subject_code} · {pref.subject_title}
                         </span>
+                        {subjectDescription && (
+                          <span className='mt-0.5 block line-clamp-1 text-caption text-text-secondary'>
+                            {subjectDescription}
+                          </span>
+                        )}
                         <span className='mt-0.5 block text-caption text-text-tertiary'>
                           {pref.section_name} · {pref.meetings.length} meeting
                           {pref.meetings.length !== 1 ? 's' : ''} · {totalHours} hour
@@ -566,23 +576,30 @@ export default function ProfessorCoursePreferenceForm({
                       )}
 
                       <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
-                        <SelectField
-                          id={`pref-${pref.id}-subject`}
-                          label='Subject'
-                          value={String(pref.subject)}
-                          disabled={readOnly || !isEditable}
-                          onChange={(e) =>
-                            handleUpdateFields(pref.id, {
-                              subject: Number(e.target.value),
-                            })
-                          }
-                        >
-                          {courses.map((course) => (
-                            <option key={course.id} value={course.id}>
-                              {course.code} - {course.title}
-                            </option>
-                          ))}
-                        </SelectField>
+                        <div>
+                          <SelectField
+                            id={`pref-${pref.id}-subject`}
+                            label='Subject'
+                            value={String(pref.subject)}
+                            disabled={readOnly || !isEditable}
+                            onChange={(e) =>
+                              handleUpdateFields(pref.id, {
+                                subject: Number(e.target.value),
+                              })
+                            }
+                          >
+                            {courses.map((course) => (
+                              <option key={course.id} value={course.id}>
+                                {course.code} - {course.title}
+                              </option>
+                            ))}
+                          </SelectField>
+                          {subjectDescription && (
+                            <p className='mt-1 text-caption text-text-secondary'>
+                              {subjectDescription}
+                            </p>
+                          )}
+                        </div>
 
                         <SelectField
                           id={`pref-${pref.id}-section`}
@@ -689,23 +706,35 @@ export default function ProfessorCoursePreferenceForm({
             </Alert>
           )}
 
-          <SelectField
-            id='new-preference-subject'
-            label='Subject'
-            required
-            value={newSubject}
-            onChange={(e) => {
-              setNewSubject(e.target.value);
-              setFormError(null);
-            }}
-          >
-            <option value=''>Select a subject</option>
-            {courses.map((course) => (
-              <option key={course.id} value={course.id}>
-                {course.code} - {course.title}
-              </option>
-            ))}
-          </SelectField>
+          <div>
+            <SelectField
+              id='new-preference-subject'
+              label='Subject'
+              required
+              value={newSubject}
+              onChange={(e) => {
+                setNewSubject(e.target.value);
+                setFormError(null);
+              }}
+            >
+              <option value=''>Select a subject</option>
+              {courses.map((course) => (
+                <option key={course.id} value={course.id}>
+                  {course.code} - {course.title}
+                </option>
+              ))}
+            </SelectField>
+            {(() => {
+              const selectedCourseDesc = courses
+                .find((course) => String(course.id) === newSubject)
+                ?.description?.trim();
+              return selectedCourseDesc ? (
+                <p className='mt-1.5 text-caption text-text-secondary'>
+                  {selectedCourseDesc}
+                </p>
+              ) : null;
+            })()}
+          </div>
 
           <SelectField
             id='new-preference-section'
