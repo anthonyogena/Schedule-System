@@ -39,7 +39,7 @@ import {
 import { SlideOverDrawer } from '../../components/shared/SlideOverDrawer';
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog';
 import { DesktopRecommendedBanner } from '../../components/shared/DesktopRecommendedBanner';
-import { Button, PasswordInput } from '../../components/ui';
+import { Button, PasswordInput, Select } from '../../components/ui';
 import { useToast } from '../../hooks/useToast';
 import { scheduleService } from '../../services/Schedule.service';
 import { apiErrorMessage } from '../../services/http';
@@ -71,12 +71,12 @@ function DepartmentHeadSelect({
   );
 
   return (
-    <select
+    <Select
       value={value ?? ''}
-      onChange={(event) => onChange(event.target.value)}
+      onValueChange={onChange}
       aria-label={label}
       disabled={disabled}
-      className='h-8 w-full min-w-36 rounded-control border border-border bg-surface px-2 text-xs text-text-primary outline-none transition-colors focus:border-apple-green-400 focus:ring-2 focus:ring-apple-green-100 disabled:cursor-not-allowed disabled:opacity-50'
+      className='h-8 w-full min-w-36 px-2 text-xs'
     >
       {professors.length === 0 ? (
         <option value='' disabled>
@@ -92,7 +92,7 @@ function DepartmentHeadSelect({
           ))}
         </>
       )}
-    </select>
+    </Select>
   );
 }
 
@@ -764,26 +764,27 @@ export default function RegistrarMasterDataPage() {
               />
             </div>
             {hasStatusFilter && (
-              <select
-                aria-label='Filter by status'
-                value={statusFilter}
-                onChange={(e) =>
-                  setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')
-                }
-                className='h-11 rounded-control border border-border-control bg-surface px-3 text-body text-text-primary outline-none transition focus:border-apple-green-400 focus:ring-2 focus:ring-apple-green-100'
-              >
-                <option value='all'>All statuses</option>
-                <option value='active'>
-                  {['Subjects', 'Sections', 'Curriculum'].includes(tab)
-                    ? 'Active / Offered'
-                    : 'Active'}
-                </option>
-                <option value='inactive'>
-                  {['Subjects', 'Sections', 'Curriculum'].includes(tab)
-                    ? 'Inactive / Not Offered'
-                    : 'Inactive'}
-                </option>
-              </select>
+              <div className='w-full sm:w-52'>
+                <Select
+                  aria-label='Filter by status'
+                  value={statusFilter}
+                  onValueChange={(val) =>
+                    setStatusFilter(val as 'all' | 'active' | 'inactive')
+                  }
+                >
+                  <option value='all'>All statuses</option>
+                  <option value='active'>
+                    {['Subjects', 'Sections', 'Curriculum'].includes(tab)
+                      ? 'Active / Offered'
+                      : 'Active'}
+                  </option>
+                  <option value='inactive'>
+                    {['Subjects', 'Sections', 'Curriculum'].includes(tab)
+                      ? 'Inactive / Not Offered'
+                      : 'Inactive'}
+                  </option>
+                </Select>
+              </div>
             )}
           </div>
           <button
@@ -1509,11 +1510,12 @@ export default function RegistrarMasterDataPage() {
                         <Building2 size={14} className='text-text-tertiary' />
                         Department
                       </label>
-                      <select
+                      <Select
                         name='department_id'
-                        className='h-10 rounded-lg border border-border bg-surface px-3 text-sm text-text-primary outline-none focus:border-apple-green-400 focus:ring-2 focus:ring-apple-green-100 transition-colors appearance-none bg-[url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2716%27 height=%2716%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%236b7280%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27m6 9 6 6 6-6%27/%3E%3C/svg%3E")] bg-right-3 bg-no-repeat pr-10'
+                        aria-label='Department'
+                        className='h-10 rounded-lg border-border text-sm'
                         required={true}
-                        aria-required="true"
+                        aria-required='true'
                         defaultValue={
                           drawer.mode === 'edit'
                             ? String(
@@ -1529,7 +1531,7 @@ export default function RegistrarMasterDataPage() {
                             {d.name}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                       <p className='text-caption text-text-tertiary'>Links this professor to a department.</p>
                     </div>
 
@@ -1639,32 +1641,34 @@ export default function RegistrarMasterDataPage() {
                     <label className='text-xs font-medium text-text-secondary'>
                       Room type
                     </label>
-                    <select
+                    <Select
                       name='room_type'
+                      aria-label='Room type'
                       defaultValue={
                         drawer.mode === 'edit'
                           ? String(drawer.item!.room_type ?? 'general')
                           : 'general'
                       }
-                      className='h-9 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
+                      className='h-9 rounded-lg border-border text-xs'
                     >
                       <option value='lecture'>Lecture</option>
                       <option value='laboratory'>Laboratory</option>
                       <option value='general'>General</option>
-                    </select>
+                    </Select>
                   </div>
                   <div className='flex flex-col gap-1.5 sm:col-span-2'>
                     <label className='text-xs font-medium text-text-secondary'>
                       Department
                     </label>
-                    <select
+                    <Select
                       name='department'
+                      aria-label='Department'
                       defaultValue={
                         drawer.mode === 'edit' && drawer.item!.department != null
                           ? String(drawer.item!.department)
                           : ''
                       }
-                      className='h-9 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
+                      className='h-9 rounded-lg border-border text-xs'
                     >
                       <option value=''>None</option>
                       {deptList.map((d) => (
@@ -1672,7 +1676,7 @@ export default function RegistrarMasterDataPage() {
                           {d.name}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                   <div className='flex flex-col gap-1.5 sm:col-span-2'>
                     <label className='text-xs font-medium text-text-secondary'>
@@ -1745,16 +1749,16 @@ export default function RegistrarMasterDataPage() {
                     <label className='text-xs font-medium text-text-secondary'>
                       Prerequisites
                     </label>
-                    <select
+                    <Select
                       aria-label='Add prerequisite subject'
                       value=''
-                      onChange={(e) => {
-                        const id = Number(e.target.value);
+                      onValueChange={(val) => {
+                        const id = Number(val);
                         if (id && !selectedPrereqIds.includes(id)) {
                           setSelectedPrereqIds((prev) => [...prev, id]);
                         }
                       }}
-                      className='h-9 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
+                      className='h-9 rounded-lg border-border text-xs'
                     >
                       <option value=''>Add prerequisite subject…</option>
                       {courseList
@@ -1768,7 +1772,7 @@ export default function RegistrarMasterDataPage() {
                             {c.code} — {c.title}
                           </option>
                         ))}
-                    </select>
+                    </Select>
                     {selectedPrereqIds.length > 0 && (
                       <div className='mt-1 flex flex-wrap gap-1.5'>
                         {selectedPrereqIds.map((id) => {
@@ -1816,20 +1820,21 @@ export default function RegistrarMasterDataPage() {
                     <label className='text-xs font-medium text-text-secondary'>
                       Semester
                     </label>
-                    <select
+                    <Select
                       name='semester'
+                      aria-label='Semester'
                       defaultValue={
                         drawer.mode === 'edit' && drawer.item!.semester != null
                           ? String(drawer.item!.semester)
                           : ''
                       }
-                      className='h-9 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
+                      className='h-9 rounded-lg border-border text-xs'
                     >
                       <option value=''>Any</option>
                       <option value='1'>1st Semester</option>
                       <option value='2'>2nd Semester</option>
                       <option value='3'>Summer</option>
-                    </select>
+                    </Select>
                   </div>
                   <div className='flex flex-col gap-1.5'>
                     <label className='text-xs font-medium text-text-secondary'>
@@ -1933,9 +1938,10 @@ export default function RegistrarMasterDataPage() {
                     <label className='text-xs font-medium text-text-secondary'>
                       Term
                     </label>
-                    <select
+                    <Select
                       name='term'
-                      className='h-9 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
+                      aria-label='Term'
+                      className='h-9 rounded-lg border-border text-xs'
                       defaultValue={drawer.mode === 'edit' ? String(drawer.item!.term ?? '') : ''}
                     >
                       <option value=''>None</option>
@@ -1944,7 +1950,7 @@ export default function RegistrarMasterDataPage() {
                           {term.name}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                 </div>
               </>
@@ -1956,11 +1962,12 @@ export default function RegistrarMasterDataPage() {
                     <label className='text-xs font-medium text-text-secondary'>
                       Section
                     </label>
-                    <select
+                    <Select
                       name='section'
+                      aria-label='Section'
                       required
                       defaultValue=''
-                      className='h-9 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
+                      className='h-9 rounded-lg border-border text-xs'
                     >
                       <option value='' disabled>
                         Select section
@@ -1972,17 +1979,18 @@ export default function RegistrarMasterDataPage() {
                             {section.name}
                           </option>
                         ))}
-                    </select>
+                    </Select>
                   </div>
                   <div className='flex flex-col gap-1.5 sm:col-span-2'>
                     <label className='text-xs font-medium text-text-secondary'>
                       Subject
                     </label>
-                    <select
+                    <Select
                       name='subject'
+                      aria-label='Subject'
                       required
                       defaultValue=''
-                      className='h-9 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
+                      className='h-9 rounded-lg border-border text-xs'
                     >
                       <option value='' disabled>
                         Select subject
@@ -1994,18 +2002,19 @@ export default function RegistrarMasterDataPage() {
                             {course.code} — {course.title}
                           </option>
                         ))}
-                    </select>
+                    </Select>
                   </div>
                   <div className='flex flex-col gap-1.5 sm:col-span-2'>
                     <label className='text-xs font-medium text-text-secondary'>
                       Term
                     </label>
-                    <select
+                    <Select
                       name='term'
+                      aria-label='Term'
                       defaultValue={String(
                         termList.find((term) => term.is_active)?.id ?? ''
                       )}
-                      className='h-9 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
+                      className='h-9 rounded-lg border-border text-xs'
                     >
                       <option value=''>All terms</option>
                       {termList.map((term) => (
@@ -2013,7 +2022,7 @@ export default function RegistrarMasterDataPage() {
                           {term.name}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                 </div>
               </>
@@ -2038,15 +2047,16 @@ export default function RegistrarMasterDataPage() {
                   <label className='text-xs font-medium text-text-secondary'>
                     Semester
                   </label>
-                  <select
+                  <Select
                     name='semester'
+                    aria-label='Semester'
                     defaultValue='1'
-                    className='h-9 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
+                    className='h-9 rounded-lg border-border text-xs'
                   >
                     <option value='1'>1st Semester</option>
                     <option value='2'>2nd Semester</option>
                     <option value='3'>Summer</option>
-                  </select>
+                  </Select>
                 </div>
                 <div className='flex flex-col gap-1.5'>
                   <label className='text-xs font-medium text-text-secondary'>

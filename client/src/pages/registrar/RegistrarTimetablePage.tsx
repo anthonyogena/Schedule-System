@@ -5,6 +5,8 @@ import { useIsMutating } from '@tanstack/react-query';
 import {
   CalendarDays,
   Download,
+  LayoutGrid,
+  List,
   Pencil,
   RefreshCw,
   Sparkles,
@@ -60,6 +62,12 @@ import type {
 } from '../../types/Types';
 import { ResolveUnplacedModal } from '../../components/registrar/ResolveUnplacedModal';
 import { DAY_LABELS } from '../../types/Types';
+import {
+  assignOverlapLanes,
+  formatHour,
+  placementFor,
+  timetableRange,
+} from '../../utils/timetableLayout';
 
 const cleanTeacherName = (name: string) => name.replace(/^demo_/, '');
 
@@ -167,8 +175,11 @@ export default function RegistrarTimetablePage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [dayFilter, setDayFilter] = useState<DayFilter>('all');
-  const [departmentFilter, setDepartmentFilter] = useState<number | null>(null);
+  const [departmentFilter, setDepartmentFilter] = useState<
+    number | 'all' | null
+  >(null);
   const [sectionFilter, setSectionFilter] = useState<number | null>(null);
+  const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
   const [resolvingMeeting, setResolvingMeeting] =
     useState<UnplacedMeeting | null>(null);
   const [showOnlyConflicts, setShowOnlyConflicts] = useState(false);
@@ -178,10 +189,14 @@ export default function RegistrarTimetablePage() {
 
   const { data: departmentsData } = useDepartments();
   const departments = departmentsData ?? [];
+  const effectiveDepartmentId =
+    departmentFilter === 'all'
+      ? null
+      : (departmentFilter ?? departments[0]?.id ?? null);
   const generationInFlight =
     useIsMutating({ mutationKey: ['generate-schedule'] }) > 0;
   const { data: schedules, isLoading } = useSchedules({
-    departmentId: departmentFilter,
+    departmentId: effectiveDepartmentId,
     poll: generationInFlight,
   });
   const { data: campusSchedules } = useSchedules({
@@ -199,13 +214,13 @@ export default function RegistrarTimetablePage() {
   const scheduleList = schedules ?? [];
   const campusScheduleList = campusSchedules ?? [];
   const totalClasses = campusScheduleList.length;
-  const runId = scheduleList[0]?.run ?? null;
+  const runId = scheduleList[0]?.run ?? campusScheduleList[0]?.run ?? null;
   const activeRun =
     scheduleRuns?.find((run) => run.id === runId) ?? scheduleRuns?.[0] ?? null;
   const unplacedMeetings = activeRun?.unplaced ?? [];
   const sectionOptions = Array.from(
     new Map(
-      campusScheduleList.map((schedule) => [
+      scheduleList.map((schedule) => [
         schedule.section_id,
         schedule.section_name,
       ])
@@ -385,7 +400,8 @@ export default function RegistrarTimetablePage() {
   };
 
   const selectedDepartment =
-    departments.find((department) => department.id === departmentFilter) ?? null;
+    departments.find((department) => department.id === effectiveDepartmentId) ??
+    null;
 
   const handleExport = async (format: string) => {
     const exportRunId =
@@ -403,7 +419,7 @@ export default function RegistrarTimetablePage() {
       const blob = await exportScheduleMutation.mutateAsync({
         runId: exportRunId,
         format,
-        departmentId: departmentFilter,
+        departmentId: effectiveDepartmentId,
       });
       const deptSlug = selectedDepartment
         ? selectedDepartment.name
@@ -434,8 +450,9 @@ export default function RegistrarTimetablePage() {
   const clearFilters = () => {
     setSearch('');
     setDayFilter('all');
-    setDepartmentFilter(null);
+    setDepartmentFilter('all');
     setSectionFilter(null);
+    setViewMode('list');
     setShowOnlyConflicts(false);
   };
 
@@ -443,21 +460,37 @@ export default function RegistrarTimetablePage() {
     if (!showOnlyConflicts) {
       setSearch('');
       setDayFilter('all');
-      setDepartmentFilter(null);
+      setDepartmentFilter('all');
       setSectionFilter(null);
+      setViewMode('list');
     }
     setShowOnlyConflicts(!showOnlyConflicts);
   };
+
+  const synchronousGridSchedules = filteredSchedules.filter(
+    (schedule) =>
+      schedule.room !== null &&
+      schedule.mode !== 'async' &&
+      schedule.mode_display?.toLowerCase() !== 'asynchronous'
+  );
+  const gridLanes = assignOverlapLanes(synchronousGridSchedules);
+  const { startHour: gridStartHour, endHour: gridEndHour } = timetableRange(
+    synchronousGridSchedules
+  );
+  const gridHours = Array.from(
+    { length: gridEndHour - gridStartHour + 1 },
+    (_, index) => gridStartHour + index
+  );
 
   if (isLoading) {
     return (
       <section className='w-full space-y-6'>
         <PageHeader
           eyebrow='Registrar'
-          title='Timetable'
-          description='Review and adjust the generated class timetable.'
+          title='Schedules'
+          description='Review and adjust generated class schedules by department.'
         />
-        <LoadingState label='Loading timetable…' />
+        <LoadingState label='Loading schedules…' />
       </section>
     );
   }
@@ -466,10 +499,12 @@ export default function RegistrarTimetablePage() {
     <section className='w-full space-y-6'>
       <PageHeader
         eyebrow='Registrar'
-        title='Timetable'
-        description={`${totalClasses} scheduled class${
-          totalClasses === 1 ? '' : 'es'
-        } in the active run.`}
+        title='Schedules'
+        description={
+          selectedDepartment
+            ? `${selectedDepartment.name} · ${filteredSchedules.length} visible (${totalClasses} total in run)`
+            : `${totalClasses} scheduled class${totalClasses === 1 ? '' : 'es'} in the active run.`
+        }
         actions={
           <>
             <Button
@@ -652,16 +687,23 @@ export default function RegistrarTimetablePage() {
                 <SelectField
                   id='timetable-department'
                   label='Department'
-                  value={departmentFilter === null ? '' : String(departmentFilter)}
+                  value={
+                    effectiveDepartmentId === null
+                      ? 'all'
+                      : String(effectiveDepartmentId)
+                  }
                   onChange={(event) => {
                     const value = event.target.value;
-                    setDepartmentFilter(value === '' ? null : Number(value));
+                    setDepartmentFilter(
+                      value === 'all' || value === '' ? 'all' : Number(value)
+                    );
                     setSectionFilter(null);
+                    setViewMode('list');
                   }}
                   containerClassName='w-full sm:max-w-xs'
                   className='max-sm:h-9'
                 >
-                  <option value=''>All Departments</option>
+                  <option value='all'>All Departments</option>
                   {departments.map((department) => (
                     <option key={department.id} value={String(department.id)}>
                       {department.name}
@@ -674,7 +716,9 @@ export default function RegistrarTimetablePage() {
                   value={sectionFilter === null ? '' : String(sectionFilter)}
                   onChange={(event) => {
                     const value = event.target.value;
-                    setSectionFilter(value === '' ? null : Number(value));
+                    const nextSection = value === '' ? null : Number(value);
+                    setSectionFilter(nextSection);
+                    setViewMode(nextSection === null ? 'list' : 'grid');
                   }}
                   containerClassName='w-full sm:max-w-xs'
                   className='max-sm:h-9'
@@ -687,9 +731,30 @@ export default function RegistrarTimetablePage() {
                   ))}
                 </SelectField>
               </div>
-              <p className='text-caption text-text-secondary'>
-                Showing {filteredSchedules.length} of {totalClasses} classes
-              </p>
+              <div className='flex flex-wrap items-center justify-between gap-2 sm:justify-end'>
+                <p className='text-caption text-text-secondary'>
+                  Showing {filteredSchedules.length} of{' '}
+                  {selectedDepartment ? scheduleList.length : totalClasses} classes
+                </p>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='secondary'
+                  className='hidden lg:inline-flex'
+                  icon={
+                    viewMode === 'list' ? (
+                      <LayoutGrid size={15} aria-hidden='true' />
+                    ) : (
+                      <List size={15} aria-hidden='true' />
+                    )
+                  }
+                  onClick={() =>
+                    setViewMode((prev) => (prev === 'list' ? 'grid' : 'list'))
+                  }
+                >
+                  {viewMode === 'list' ? 'Grid View' : 'List View'}
+                </Button>
+              </div>
             </div>
             <SegmentedControl<DayFilter>
               options={dayOptions}
@@ -726,7 +791,98 @@ export default function RegistrarTimetablePage() {
             />
           ) : (
             <>
-              <div className='hidden lg:block'>
+              {viewMode === 'grid' && synchronousGridSchedules.length > 0 && (
+                <div className='hidden overflow-auto rounded-card border border-border bg-surface lg:block lg:max-h-[68vh]'>
+                  <div className='min-w-[920px]'>
+                    <div
+                      className='grid gap-px bg-border-light'
+                      style={{
+                        gridTemplateColumns: '72px repeat(6, minmax(0, 1fr))',
+                        gridTemplateRows: `2.75rem repeat(${
+                          gridEndHour - gridStartHour + 1
+                        }, 5rem)`,
+                      }}
+                    >
+                      <div className='sticky left-0 top-0 z-30 bg-surface' />
+                      {DAY_LABELS.map((day) => (
+                        <div
+                          key={day}
+                          className='sticky top-0 z-20 flex items-center justify-center border-b border-border-light bg-surface px-2 text-body-sm font-medium text-text-primary'
+                        >
+                          {day}
+                        </div>
+                      ))}
+
+                      {gridHours.map((hour, index) => (
+                        <div
+                          key={hour}
+                          className='sticky left-0 z-10 border-b border-border-light bg-surface'
+                          style={{ gridColumn: 1, gridRow: index + 2 }}
+                        >
+                          <span className='flex h-full w-full items-start justify-end px-2 pt-1.5 text-caption leading-none text-text-secondary'>
+                            {formatHour(hour)}
+                          </span>
+                        </div>
+                      ))}
+
+                      {synchronousGridSchedules.map((schedule) => {
+                        const placement = placementFor(schedule, gridStartHour);
+                        const laneInfo = gridLanes.get(schedule) ?? {
+                          lane: 0,
+                          laneCount: 1,
+                        };
+                        const subject = splitSubject(schedule.subject_label);
+                        const hasConflict = conflictingClassIds.has(schedule.id);
+                        return (
+                          <button
+                            key={schedule.id}
+                            type='button'
+                            onClick={() => handleOpenEdit(schedule)}
+                            className={`flex min-h-0 min-w-0 flex-col justify-between gap-0.5 overflow-hidden rounded-control border p-1.5 text-left leading-tight transition hover:brightness-95 ${
+                              laneInfo.laneCount > 1 ? 'my-1' : 'm-1'
+                            } ${
+                              hasConflict
+                                ? 'border-danger/60 bg-danger-soft/60 text-danger'
+                                : 'border-apple-green-300 bg-apple-green-50 text-apple-green-900'
+                            }`}
+                            style={{
+                              gridColumn: placement.dayColumn,
+                              gridRow: `${placement.startRow} / span ${placement.rowSpan}`,
+                              ...(laneInfo.laneCount > 1
+                                ? {
+                                    width: `calc(${100 / laneInfo.laneCount}% - 4px)`,
+                                    marginLeft: `calc(${
+                                      (100 / laneInfo.laneCount) * laneInfo.lane
+                                    }% + 2px)`,
+                                  }
+                                : {}),
+                            }}
+                            title={`${subject.code} · ${schedule.section_name} · ${cleanTeacherName(
+                              schedule.prof_name
+                            )} · ${placement.timeLabel} · ${
+                              schedule.room_name ?? 'Online'
+                            } (Click to edit)`}
+                          >
+                            <div className='min-h-0 min-w-0'>
+                              <p className='truncate text-[11px] font-semibold'>
+                                {subject.code} · {schedule.section_name}
+                              </p>
+                              <p className='truncate text-[11px] opacity-85'>
+                                {cleanTeacherName(schedule.prof_name)}
+                              </p>
+                            </div>
+                            <p className='truncate text-[10px] font-medium opacity-80'>
+                              {placement.timeLabel} · {schedule.room_name ?? 'Online'}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className={viewMode === 'list' || synchronousGridSchedules.length === 0 ? 'hidden lg:block' : 'hidden'}>
                 <TableContainer className='max-h-[65vh] overflow-y-auto'>
                   <Table className='min-w-[900px]'>
                     <THead>

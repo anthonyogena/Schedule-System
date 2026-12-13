@@ -1,6 +1,7 @@
 // components/calendar/FilterBar.tsx
 import { useState } from 'react';
 import { Search, List, Calendar } from 'lucide-react';
+import { Select } from '../ui';
 
 interface FilterBarProps {
   terms: { code: string; name: string }[];
@@ -38,40 +39,43 @@ export function FilterBar({
     selectedSection !== 'all' ||
     selectedProfessor !== 'all' ||
     selectedRoom !== 'all' ||
+    (selectedDepartment !== '' && selectedDepartment !== 'all') ||
     searchQuery.trim() !== '';
 
   return (
     <div className='mb-3 rounded-card border border-border bg-surface p-3 sm:mb-6 sm:p-6'>
       {/* Row 1: filters in CSS Grid; advanced filters collapse on mobile */}
       <div className='grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5'>
-        <div className='flex flex-col gap-2 z-50'>
+        <div className='flex flex-col gap-2'>
           <label className='text-xs font-medium text-text-tertiary uppercase tracking-wide'>
             Academic Term
           </label>
-          <select
+          <Select
+            aria-label='Academic Term'
             value={selectedTerm}
-            onChange={(e) => onTermChange(e.target.value)}
-            className='h-9 sm:h-10 rounded-lg border border-border bg-surface px-3 text-xs text-text-primary outline-none transition focus:border-apple-green-400 focus:ring-2 focus:ring-apple-green-100 z-50'
+            onValueChange={onTermChange}
+            className='h-9 sm:h-10 rounded-lg border-border text-xs'
           >
             {terms.map((t) => (
               <option key={t.code} value={t.code}>{t.name}</option>
             ))}
-          </select>
+          </Select>
         </div>
-        <div className='flex flex-col gap-2 z-50'>
+        <div className='flex flex-col gap-2'>
           <label className='text-xs font-medium text-text-tertiary uppercase tracking-wide'>
             Section
           </label>
-          <select
+          <Select
+            aria-label='Section'
             value={String(selectedSection)}
-            onChange={(e) => onSectionChange(e.target.value === 'all' ? 'all' : Number(e.target.value))}
-            className='h-9 sm:h-10 rounded-lg border border-border bg-surface px-3 text-xs text-text-primary outline-none transition focus:border-apple-green-400 focus:ring-2 focus:ring-apple-green-100 z-50'
+            onValueChange={(val) => onSectionChange(val === 'all' ? 'all' : Number(val))}
+            className='h-9 sm:h-10 rounded-lg border-border text-xs'
           >
             <option value='all'>All Sections</option>
             {sections.map((s) => (
               <option key={s.id} value={String(s.id)}>{s.name}</option>
             ))}
-          </select>
+          </Select>
         </div>
         <button
           type='button'
@@ -82,60 +86,64 @@ export function FilterBar({
           {showMore ? 'Hide filters' : 'More filters'}
         </button>
         <div
-          className={`flex flex-col gap-2 z-50 ${
+          className={`flex flex-col gap-2 ${
             showMore ? '' : 'hidden md:flex'
           }`}
         >
           <label className='text-xs font-medium text-text-tertiary uppercase tracking-wide'>
             Professor
           </label>
-          <select
+          <Select
+            aria-label='Professor'
             value={String(selectedProfessor)}
-            onChange={(e) => onProfessorChange(e.target.value === 'all' ? 'all' : Number(e.target.value))}
-            className='h-9 sm:h-10 rounded-lg border border-border bg-surface px-3 text-xs text-text-primary outline-none transition focus:border-apple-green-400 focus:ring-2 focus:ring-apple-green-100 z-50'
+            onValueChange={(val) => onProfessorChange(val === 'all' ? 'all' : Number(val))}
+            className='h-9 sm:h-10 rounded-lg border-border text-xs'
           >
             <option value='all'>All Professors</option>
             {professors.map((p) => (
               <option key={p.id} value={String(p.id)}>{p.name}</option>
             ))}
-          </select>
+          </Select>
         </div>
         <div
-          className={`flex flex-col gap-2 z-50 ${
+          className={`flex flex-col gap-2 ${
             showMore ? '' : 'hidden md:flex'
           }`}
         >
           <label className='text-xs font-medium text-text-tertiary uppercase tracking-wide'>
             Room
           </label>
-          <select
+          <Select
+            aria-label='Room'
             value={String(selectedRoom)}
-            onChange={(e) => onRoomChange(e.target.value === 'all' ? 'all' : Number(e.target.value))}
-            className='h-9 sm:h-10 rounded-lg border border-border bg-surface px-3 text-xs text-text-primary outline-none transition focus:border-apple-green-400 focus:ring-2 focus:ring-apple-green-100 z-50'
+            onValueChange={(val) => onRoomChange(val === 'all' ? 'all' : Number(val))}
+            className='h-9 sm:h-10 rounded-lg border-border text-xs'
           >
             <option value='all'>All Rooms</option>
             {rooms.map((r) => (
               <option key={r.id} value={String(r.id)}>{r.name}</option>
             ))}
-          </select>
+          </Select>
         </div>
         <div
-          className={`flex flex-col gap-2 z-50 ${
+          className={`flex flex-col gap-2 ${
             showMore ? '' : 'hidden md:flex'
           }`}
         >
           <label className='text-xs font-medium text-text-tertiary uppercase tracking-wide'>
             Department
           </label>
-          <select
-            value={selectedDepartment}
-            onChange={(e) => onDepartmentChange(e.target.value)}
-            className='h-9 sm:h-10 rounded-lg border border-border bg-surface px-3 text-xs text-text-primary outline-none transition focus:border-apple-green-400 focus:ring-2 focus:ring-apple-green-100 z-50'
+          <Select
+            aria-label='Department'
+            value={selectedDepartment || 'all'}
+            onValueChange={onDepartmentChange}
+            className='h-9 sm:h-10 rounded-lg border-border text-xs'
           >
+            <option value='all'>All Departments</option>
             {departments.map((d) => (
               <option key={d.id} value={d.id}>{d.name}</option>
             ))}
-          </select>
+          </Select>
         </div>
         <div className='flex flex-col gap-2 col-span-1 sm:col-span-2 lg:col-span-3 xl:col-span-5 z-50'>
           <label className='text-xs font-medium text-text-tertiary uppercase tracking-wide'>

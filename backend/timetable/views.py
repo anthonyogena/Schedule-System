@@ -520,6 +520,10 @@ class DepartmentLoadSubmissionListView(APIView):
                 else DepartmentLoadSubmission.Status.DRAFT
             ),
             "assignment_count": count,
+            "professor_count": department.professors.filter(
+                user__is_active=True
+            ).count(),
+            "has_programs": bool(programs_for_department(department.name)),
             "submitted_by_name": (
                 submission.submitted_by.get_full_name()
                 or submission.submitted_by.username
@@ -1323,17 +1327,48 @@ class ScheduleMyView(APIView):
                 qs = _filter_classes_by_department(
                     qs, request.query_params.get("department_id")
                 )
-        elif hasattr(request.user, "prof"):
-            # Professor sees only their classes
-            prof = request.user.prof
-            qs = run_obj.classes.select_related(
-                "assignment__prof", "assignment__subject", "assignment__section", "room"
-            ).filter(assignment__prof=prof)
         else:
-            return Response(
-                {"error": "No professor profile linked to this account."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            headed = Department.objects.filter(head=request.user).first()
+            scope = (request.query_params.get("scope") or "").strip().lower()
+            raw_dept = request.query_params.get("department_id")
+            if headed is not None and (
+                scope == "department"
+                or raw_dept not in (None, "")
+                or not hasattr(request.user, "prof")
+            ):
+                if raw_dept not in (None, "") and str(headed.id) != str(raw_dept):
+                    raise PermissionDenied(
+                        "Department heads can only view their own department's schedule."
+                    )
+                qs = _filter_classes_by_department(
+                    run_obj.classes.select_related(
+                        "assignment__prof",
+                        "assignment__subject",
+                        "assignment__section",
+                        "room",
+                    ),
+                    headed.id,
+                )
+                prof_id = request.query_params.get("prof")
+                if prof_id:
+                    try:
+                        qs = qs.filter(assignment__prof_id=int(prof_id))
+                    except (TypeError, ValueError):
+                        pass
+            elif hasattr(request.user, "prof"):
+                # Professor sees only their classes
+                prof = request.user.prof
+                qs = run_obj.classes.select_related(
+                    "assignment__prof",
+                    "assignment__subject",
+                    "assignment__section",
+                    "room",
+                ).filter(assignment__prof=prof)
+            else:
+                return Response(
+                    {"error": "No professor profile linked to this account."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         return Response(ScheduledClassSerializer(qs, many=True).data)
 

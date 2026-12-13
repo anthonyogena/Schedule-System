@@ -178,12 +178,12 @@ export default function RegistrarDashboardPage() {
               Manage Teachers
             </LinkButton>
             <LinkButton
-              to='/registrar/timetable'
+              to='/registrar/schedules'
               variant='secondary'
               icon={<CalendarDays size={17} aria-hidden='true' />}
               className='flex-1 min-w-0 whitespace-normal text-center text-xs leading-tight max-sm:h-auto max-sm:py-2 sm:text-body'
             >
-              View timetable
+              View schedules
             </LinkButton>
             <Button
               variant='primary'

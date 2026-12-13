@@ -499,6 +499,8 @@ export interface DepartmentLoadSubmission {
   term_id: number | null;
   status: 'draft' | 'submitted' | 'locked';
   assignment_count: number;
+  professor_count?: number;
+  has_programs?: boolean;
   submitted_by_name: string | null;
   submitted_at: string | null;
   locked_by_name: string | null;

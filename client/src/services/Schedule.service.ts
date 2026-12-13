@@ -41,10 +41,15 @@ export type StudentScheduleParams = {
 const BASE_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
 
 class ScheduleService {
-  async getSchedules(teacherId?: number, departmentId?: number | null) {
+  async getSchedules(
+    teacherId?: number,
+    departmentId?: number | null,
+    scope?: 'department' | 'personal'
+  ) {
     const params = new URLSearchParams();
     if (teacherId) params.set('prof', String(teacherId));
     if (departmentId) params.set('department_id', String(departmentId));
+    if (scope) params.set('scope', scope);
     const query = params.toString() ? `?${params.toString()}` : '';
 
     const data: Schedule[] = await apiJson(

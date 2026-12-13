@@ -37,7 +37,7 @@ export default function StudentScheduleLookupPage() {
       : Number(searchParams.get('room')) || 'all'
   );
   const [selectedDepartmentId, setSelectedDepartmentId] = useState<string>(
-    searchParams.get('department') ?? ''
+    searchParams.get('department') || 'all'
   );
   const [searchQuery, setSearchQuery] = useState(
     searchParams.get('search') ?? ''
@@ -73,8 +73,11 @@ export default function StudentScheduleLookupPage() {
     else params.delete('professor');
     if (selectedRoomId !== 'all') params.set('room', String(selectedRoomId));
     else params.delete('room');
-    if (selectedDepartmentId) params.set('department', selectedDepartmentId);
-    else params.delete('department');
+    if (selectedDepartmentId && selectedDepartmentId !== 'all') {
+      params.set('department', selectedDepartmentId);
+    } else {
+      params.delete('department');
+    }
     if (searchQuery.trim()) params.set('search', searchQuery.trim());
     else params.delete('search');
     params.set('view', viewMode);
@@ -126,32 +129,6 @@ export default function StudentScheduleLookupPage() {
     return result.sort((a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name));
   }, [classes]);
 
-  // Auto-select first department when departments load or current dept is invalid
-  useEffect(() => {
-    if (departments.length === 0) return;
-    const isValid = departments.some((d) => d.id === selectedDepartmentId);
-    if (!selectedDepartmentId || !isValid) {
-      const timer = setTimeout(() => {
-        setSelectedDepartmentId(departments[0].id);
-      }, 0);
-      return () => clearTimeout(timer);
-    }
-  }, [departments, selectedDepartmentId]);
-
-  // When department changes, auto-set section to first section in that department
-  useEffect(() => {
-    if (!selectedDepartmentId || sections.length === 0) return;
-    const deptSections = sections.filter((s) => s.program === selectedDepartmentId);
-    const timer = setTimeout(() => {
-      if (deptSections.length > 0) {
-        setSelectedSectionId(deptSections[0].id);
-      } else {
-        setSelectedSectionId('all');
-      }
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [selectedDepartmentId, sections]);
-
   const professors = useMemo(() => {
     const seen = new Set<number>();
     return classes
@@ -163,27 +140,24 @@ export default function StudentScheduleLookupPage() {
       .map((c: PublicClass) => c.professor);
   }, [classes]);
 
-  // Departments filtered by section selection
-  const filteredDepartments = useMemo(() => {
-    if (selectedSectionId !== 'all') {
-      const selectedSection = sections.find(s => s.id === selectedSectionId);
-      if (selectedSection?.program) {
-        return [{ id: selectedSection.program, name: selectedSection.program }];
-      }
-      return [];
-    }
-    return departments;
-  }, [sections, selectedSectionId, departments]);
-
   // Sections filtered by department selection
   const filteredSections = useMemo(() => {
+    if (!selectedDepartmentId || selectedDepartmentId === 'all') {
+      return sections;
+    }
     return sections.filter((s) => s.program === selectedDepartmentId);
   }, [sections, selectedDepartmentId]);
 
   // Professors filtered by department selection
   const filteredProfessors = useMemo(() => {
+    if (!selectedDepartmentId || selectedDepartmentId === 'all') {
+      return professors;
+    }
     return professors.filter((p) =>
-      classes.some((c) => c.professor.id === p.id && c.department_name === selectedDepartmentId)
+      classes.some(
+        (c) =>
+          c.professor.id === p.id && c.department_name === selectedDepartmentId
+      )
     );
   }, [professors, selectedDepartmentId, classes]);
 
@@ -208,7 +182,11 @@ export default function StudentScheduleLookupPage() {
       if (selectedRoomId !== 'all') {
         if (!c.room || c.room.id !== selectedRoomId) return false;
       }
-      if (c.department_name !== selectedDepartmentId)
+      if (
+        selectedDepartmentId &&
+        selectedDepartmentId !== 'all' &&
+        c.department_name !== selectedDepartmentId
+      )
         return false;
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
@@ -243,11 +221,17 @@ export default function StudentScheduleLookupPage() {
   const isSingleFilter =
     selectedSectionId !== 'all' ||
     selectedProfessorId !== 'all' ||
-    selectedRoomId !== 'all' ||
-    selectedDepartmentId !== 'all';
+    selectedRoomId !== 'all';
+
+  const handleDepartmentChange = (nextDept: string) => {
+    setSelectedDepartmentId(nextDept || 'all');
+    setSelectedSectionId('all');
+    setSelectedProfessorId('all');
+  };
 
   const handleResetFilters = () => {
-    setSelectedSectionId(filteredSections.length > 0 ? filteredSections[0].id : 'all');
+    setSelectedDepartmentId('all');
+    setSelectedSectionId('all');
     setSelectedProfessorId('all');
     setSelectedRoomId('all');
     setSearchQuery('');
@@ -295,7 +279,7 @@ export default function StudentScheduleLookupPage() {
         sections={filteredSections}
         professors={filteredProfessors}
         rooms={rooms}
-        departments={filteredDepartments}
+        departments={departments}
         selectedTerm={selectedTermCode}
         selectedSection={selectedSectionId}
         selectedProfessor={selectedProfessorId}
@@ -308,7 +292,7 @@ export default function StudentScheduleLookupPage() {
         onSectionChange={setSelectedSectionId}
         onProfessorChange={setSelectedProfessorId}
         onRoomChange={setSelectedRoomId}
-        onDepartmentChange={setSelectedDepartmentId}
+        onDepartmentChange={handleDepartmentChange}
         onSearchChange={setSearchQuery}
         onReset={handleResetFilters}
         onToggleView={() => setViewMode((v) => (v === 'grid' ? 'list' : 'grid'))}

@@ -65,7 +65,11 @@ function departmentPrograms(deptName?: string): string[] {
   return [];
 }
 
-export default function DepartmentCreateAssignment() {
+export default function DepartmentCreateAssignment({
+  section = 'loads',
+}: {
+  section?: 'loads' | 'qualifications';
+}) {
   const [selectedDeptId, setSelectedDeptId] = useState<number | null>(null);
   const [selectedTermId, setSelectedTermId] = useState<number | null>(null);
   const [autoAssignConfirmOpen, setAutoAssignConfirmOpen] = useState(false);
@@ -374,19 +378,26 @@ export default function DepartmentCreateAssignment() {
     );
   }
 
+  const showLoads = section === 'loads';
+  const showQualifications = section === 'qualifications';
+
   return (
     <section className='w-full space-y-6'>
       <div>
         <h2 className='text-h3 text-text-primary'>
-          {currentDept?.name ?? 'Department'} assignments
+          {currentDept?.name ?? 'Department'}{' '}
+          {showQualifications ? 'subject qualifications' : 'teaching loads'}
         </h2>
         <p className='mt-1 text-body-sm text-text-secondary'>
-          Manage professor–subject qualifications and auto-assign teaching
-          loads for your department.
+          {showQualifications
+            ? 'Define which subjects each professor is eligible to teach before auto-assigning term loads.'
+            : 'Assign term section loads manually or via auto-assign, then submit your department loads to the Registrar.'}
         </p>
       </div>
 
-      <Card>
+      {showLoads && (
+        <>
+          <Card>
         <CardBody className='space-y-4'>
           <div className='flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between'>
             <div className='w-full sm:max-w-xs'>
@@ -509,27 +520,36 @@ export default function DepartmentCreateAssignment() {
           Refresh the page or try again later.
         </Alert>
       )}
+        </>
+      )}
 
-      <div className='grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'>
-        <Card className='flex min-w-0 flex-col'>
-          <CardHeader>
-            <div>
-              <CardTitle>Current assignments</CardTitle>
-              <p className='mt-1 text-body-sm text-text-secondary'>
-                {assignments.length} assignment
-                {assignments.length !== 1 ? 's' : ''} on record
-              </p>
-            </div>
-          </CardHeader>
+      {showQualifications && (
+        <>
+          <Alert tone='info' title='About subject qualifications'>
+            Qualifications define which subjects a professor is eligible to teach.
+            Actual section assignments for the term are managed in Teaching Loads.
+          </Alert>
 
-          {assignments.length === 0 ? (
-            <EmptyState
-              className='py-14'
-              icon={ClipboardList}
-              title='No assignments yet'
-              description='Add a professor–subject assignment using the form.'
-            />
-          ) : (
+          <div className='grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'>
+            <Card className='flex min-w-0 flex-col'>
+              <CardHeader>
+                <div>
+                  <CardTitle>Qualified subjects</CardTitle>
+                  <p className='mt-1 text-body-sm text-text-secondary'>
+                    {assignments.length} qualification
+                    {assignments.length !== 1 ? 's' : ''} on record
+                  </p>
+                </div>
+              </CardHeader>
+
+              {assignments.length === 0 ? (
+                <EmptyState
+                  className='py-14'
+                  icon={ClipboardList}
+                  title='No qualifications yet'
+                  description='Link a professor to an eligible subject using the form.'
+                />
+              ) : (
             <>
             <div className='hidden max-h-[28rem] overflow-y-auto md:block'>
               <TableContainer className='rounded-none border-0'>
@@ -616,9 +636,9 @@ export default function DepartmentCreateAssignment() {
         <Card className='h-fit'>
           <CardHeader>
             <div>
-              <CardTitle>Add assignment</CardTitle>
+              <CardTitle>Add qualification</CardTitle>
               <p className='mt-1 text-body-sm text-text-secondary'>
-                Link a professor to a subject they can teach.
+                Mark a professor as qualified to teach a subject.
               </p>
             </div>
           </CardHeader>
@@ -693,14 +713,17 @@ export default function DepartmentCreateAssignment() {
                 loading={createProfSubj.isPending}
                 disabled={!canSubmit}
               >
-                Save assignment
+                Save qualification
               </Button>
             </form>
           </CardBody>
         </Card>
       </div>
+        </>
+      )}
 
-      <Card>
+      {showLoads && (
+        <Card>
         <CardHeader>
           <div>
             <CardTitle>Teaching loads</CardTitle>
@@ -868,6 +891,7 @@ export default function DepartmentCreateAssignment() {
           </>
         )}
       </Card>
+      )}
 
       <ConfirmDialog
         isOpen={autoAssignConfirmOpen}

@@ -64,15 +64,17 @@ export function invalidateScheduleData(
 export function useSchedules(opts?: {
   teacherId?: number;
   departmentId?: number | null;
+  scope?: 'department' | 'personal';
   poll?: boolean;
   enabled?: boolean;
 }) {
   const teacherId = opts?.teacherId;
   const departmentId = opts?.departmentId;
+  const scope = opts?.scope;
 
   return useQuery({
-    queryKey: ['schedules', teacherId, departmentId ?? null],
-    queryFn: () => scheduleService.getSchedules(teacherId, departmentId),
+    queryKey: ['schedules', teacherId, departmentId ?? null, scope ?? null],
+    queryFn: () => scheduleService.getSchedules(teacherId, departmentId, scope),
     enabled: opts?.enabled ?? true,
     refetchInterval: opts?.poll ? 3000 : false,
   });

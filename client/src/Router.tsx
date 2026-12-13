@@ -188,12 +188,16 @@ const Router = createBrowserRouter([
         ),
       },
       {
-        path: 'timetable',
+        path: 'schedules',
         element: (
           <RequireAuth requiredRole='registrar'>
             <RegistrarTimetablePage />
           </RequireAuth>
         ),
+      },
+      {
+        path: 'timetable',
+        element: <Navigate to='/registrar/schedules' replace />,
       },
       {
         path: 'master-data',
@@ -233,15 +237,16 @@ const Router = createBrowserRouter([
         ),
       },
       {
-        path: 'my-schedules',
+        path: 'schedules',
         element: (
-          <RequireAuth
-            requiredRole='department_head'
-            requireProfessorProfile
-          >
-            <TeacherSchedulesPage />
+          <RequireAuth requiredRole='department_head'>
+            <TeacherSchedulesPage isDepartmentHeadView />
           </RequireAuth>
         ),
+      },
+      {
+        path: 'my-schedules',
+        element: <Navigate to='/department-head/schedules' replace />,
       },
       {
         // Legacy PR #85 link; the dashboard is the submissions view now.

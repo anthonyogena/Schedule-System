@@ -1609,103 +1609,152 @@ export default function RegistrarScheduleManagementPage() {
       />
 
       <Card>
-        <CardHeader>
-          <div>
-            <CardTitle>Department load readiness</CardTitle>
-            <p className='mt-1 text-body-sm text-text-secondary'>
-              Track teaching load submissions from Department Heads and lock
-              ready departments before final campus generation.
-            </p>
-          </div>
-        </CardHeader>
-        <CardBody>
-          {loadSubmissionsLoading ? (
-            <p className='text-body-sm text-text-secondary'>
-              Loading department readiness…
-            </p>
-          ) : (loadSubmissions ?? []).length === 0 ? (
-            <p className='text-body-sm text-text-secondary'>
-              No departments found for the selected term.
-            </p>
-          ) : (
-            <TableContainer>
-              <Table aria-label='Department teaching load readiness'>
-                <THead>
-                  <TR>
-                    <TH>Department</TH>
-                    <TH>Loads</TH>
-                    <TH>Status</TH>
-                    <TH>Submitted</TH>
-                    <TH className='text-right'>Action</TH>
-                  </TR>
-                </THead>
-                <TBody>
-                  {(loadSubmissions ?? []).map((row) => {
-                    const isLocked = row.status === 'locked';
-                    return (
-                      <TR key={row.department_id}>
-                        <TD className='font-medium text-text-primary'>
-                          {row.department_name}
-                        </TD>
-                        <TD className='text-text-secondary'>
-                          {row.assignment_count}
-                        </TD>
-                        <TD>
-                          <Badge
-                            tone={
-                              isLocked
-                                ? 'danger'
-                                : row.status === 'submitted'
-                                  ? 'success'
-                                  : 'warning'
-                            }
-                            size='sm'
-                          >
-                            {isLocked
-                              ? 'Locked'
-                              : row.status === 'submitted'
-                                ? 'Submitted'
-                                : 'Draft'}
-                          </Badge>
-                        </TD>
-                        <TD className='text-caption text-text-tertiary'>
-                          {row.submitted_at
-                            ? `${row.submitted_by_name ?? 'Head'} · ${new Date(
-                                row.submitted_at
-                              ).toLocaleDateString()}`
-                            : 'Not yet submitted'}
-                        </TD>
-                        <TD className='text-right'>
-                          <Button
-                            size='sm'
-                            variant='secondary'
-                            disabled={updateLoadSubmission.isPending}
-                            icon={
-                              isLocked ? (
-                                <Unlock size={14} aria-hidden='true' />
-                              ) : (
-                                <Lock size={14} aria-hidden='true' />
-                              )
-                            }
-                            onClick={() =>
-                              handleToggleDepartmentLock(
-                                row.department_id,
-                                row.department_name,
-                                isLocked
-                              )
-                            }
-                          >
-                            {isLocked ? 'Unlock' : 'Lock'}
-                          </Button>
-                        </TD>
-                      </TR>
-                    );
-                  })}
-                </TBody>
-              </Table>
-            </TableContainer>
-          )}
-        </CardBody>
+        {(() => {
+          const visibleLoadSubmissions = (loadSubmissions ?? []).filter(
+            (row) =>
+              row.assignment_count > 0 ||
+              (row.professor_count ?? 0) > 0 ||
+              row.has_programs !== false
+          );
+          const submittedReadyCount = visibleLoadSubmissions.filter(
+            (row) => row.status === 'submitted' || row.status === 'locked'
+          ).length;
+
+          return (
+            <>
+              <CardHeader>
+                <div>
+                  <div className='flex flex-wrap items-center gap-2'>
+                    <CardTitle>Department load readiness</CardTitle>
+                    {!loadSubmissionsLoading && visibleLoadSubmissions.length > 0 && (
+                      <Badge
+                        tone={
+                          submittedReadyCount === visibleLoadSubmissions.length
+                            ? 'success'
+                            : 'neutral'
+                        }
+                        size='sm'
+                      >
+                        {submittedReadyCount} of {visibleLoadSubmissions.length}{' '}
+                        Submitted
+                      </Badge>
+                    )}
+                  </div>
+                  <p className='mt-1 text-body-sm text-text-secondary'>
+                    Track teaching load submissions from Department Heads.
+                    Locking freezes a department&apos;s teaching loads so they
+                    cannot be edited while generating or resolving the schedule.
+                  </p>
+                </div>
+              </CardHeader>
+              <CardBody>
+                {loadSubmissionsLoading ? (
+                  <p className='text-body-sm text-text-secondary'>
+                    Loading department readiness…
+                  </p>
+                ) : visibleLoadSubmissions.length === 0 ? (
+                  <p className='text-body-sm text-text-secondary'>
+                    No departments found for the selected term.
+                  </p>
+                ) : (
+                  <div className='max-h-72 overflow-y-auto rounded-control border border-border'>
+                    <TableContainer className='rounded-none border-0'>
+                      <Table aria-label='Department teaching load readiness'>
+                        <THead>
+                          <TR>
+                            <TH className='sticky top-0 z-10 bg-surface-tertiary'>
+                              Department
+                            </TH>
+                            <TH className='sticky top-0 z-10 bg-surface-tertiary'>
+                              Loads
+                            </TH>
+                            <TH className='sticky top-0 z-10 bg-surface-tertiary'>
+                              Status
+                            </TH>
+                            <TH className='sticky top-0 z-10 bg-surface-tertiary'>
+                              Submitted
+                            </TH>
+                            <TH className='sticky top-0 z-10 bg-surface-tertiary text-right'>
+                              Action
+                            </TH>
+                          </TR>
+                        </THead>
+                        <TBody>
+                          {visibleLoadSubmissions.map((row) => {
+                            const isLocked = row.status === 'locked';
+                            return (
+                              <TR key={row.department_id}>
+                                <TD className='font-medium text-text-primary'>
+                                  {row.department_name}
+                                </TD>
+                                <TD className='text-text-secondary'>
+                                  {row.assignment_count}
+                                </TD>
+                                <TD>
+                                  <Badge
+                                    tone={
+                                      isLocked
+                                        ? 'danger'
+                                        : row.status === 'submitted'
+                                          ? 'success'
+                                          : 'warning'
+                                    }
+                                    size='sm'
+                                  >
+                                    {isLocked
+                                      ? 'Locked'
+                                      : row.status === 'submitted'
+                                        ? 'Submitted'
+                                        : 'Draft'}
+                                  </Badge>
+                                </TD>
+                                <TD className='text-caption text-text-tertiary'>
+                                  {row.submitted_at
+                                    ? `${row.submitted_by_name ?? 'Head'} · ${new Date(
+                                        row.submitted_at
+                                      ).toLocaleDateString()}`
+                                    : 'Not yet submitted'}
+                                </TD>
+                                <TD className='text-right'>
+                                  <Button
+                                    size='sm'
+                                    variant='secondary'
+                                    disabled={updateLoadSubmission.isPending}
+                                    title={
+                                      isLocked
+                                        ? 'Unlock to allow Department Head edits'
+                                        : 'Freeze teaching loads so they cannot be edited during schedule generation'
+                                    }
+                                    icon={
+                                      isLocked ? (
+                                        <Unlock size={14} aria-hidden='true' />
+                                      ) : (
+                                        <Lock size={14} aria-hidden='true' />
+                                      )
+                                    }
+                                    onClick={() =>
+                                      handleToggleDepartmentLock(
+                                        row.department_id,
+                                        row.department_name,
+                                        isLocked
+                                      )
+                                    }
+                                  >
+                                    {isLocked ? 'Unlock' : 'Lock'}
+                                  </Button>
+                                </TD>
+                              </TR>
+                            );
+                          })}
+                        </TBody>
+                      </Table>
+                    </TableContainer>
+                  </div>
+                )}
+              </CardBody>
+            </>
+          );
+        })()}
       </Card>
 
       <Card>
@@ -2050,7 +2099,7 @@ export default function RegistrarScheduleManagementPage() {
                   {(generateResult.violations.length > 0 ||
                     generateResult.unplaced.length > 0) && (
                     <LinkButton
-                      to='/registrar/timetable'
+                      to='/registrar/schedules'
                       variant='secondary'
                       icon={<AlertTriangle size={16} aria-hidden='true' />}
                     >

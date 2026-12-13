@@ -18,7 +18,6 @@ import {
   Card,
   TextField,
 } from '../../components/ui';
-import SchedulePreview from './components/SchedulePreview';
 
 const DEMO_PASSWORD = 'TestPass123!';
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
@@ -126,8 +125,6 @@ export default function Login() {
             Build conflict-free timetables, coordinate faculty and rooms, and
             publish schedules students can actually find.
           </p>
-
-          <SchedulePreview />
 
           <ul className='flex flex-wrap items-center gap-x-6 gap-y-3 text-body-sm text-text-secondary'>
             <li className='inline-flex items-center gap-1.5'>

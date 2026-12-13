@@ -1028,6 +1028,46 @@ class ScheduleMyDepartmentFilterTests(APITestCase):
         )
         self.assertEqual(response.status_code, 400)
 
+    def test_department_head_can_switch_between_department_and_personal_scope(self):
+        head_prof = make_professor(self.cs_dept, "head_cs_scope_prof")
+        self.cs_dept.head = head_prof.user
+        self.cs_dept.save(update_fields=["head"])
+        head_section = make_section("BSCS 2-A", "BSCS", term=self.term)
+        head_assign = Assignment.objects.create(
+            prof=head_prof,
+            subject=make_subject("COSC 75"),
+            section=head_section,
+            term=self.term,
+        )
+        head_cls = ScheduledClass.objects.create(
+            run=self.run,
+            assignment=head_assign,
+            day=1,
+            start_time=time(10, 0),
+            duration_slots=2,
+            term=self.term,
+        )
+        head_token = Token.objects.create(user=head_prof.user)
+        self.auth(head_token)
+
+        dept_res = self.client.get(
+            f"/api/schedules/my?term={self.term.id}&scope=department"
+        )
+        self.assertEqual(dept_res.status_code, 200)
+        self.assertEqual(
+            {row["id"] for row in dept_res.data},
+            {self.cs_class.id, head_cls.id},
+        )
+
+        personal_res = self.client.get(f"/api/schedules/my?term={self.term.id}")
+        self.assertEqual(personal_res.status_code, 200)
+        self.assertEqual([row["id"] for row in personal_res.data], [head_cls.id])
+
+        foreign_res = self.client.get(
+            f"/api/schedules/my?term={self.term.id}&department_id={self.hm_dept.id}"
+        )
+        self.assertEqual(foreign_res.status_code, 403)
+
 
 class DepartmentLoadWorkflowTests(APITestCase):
     def setUp(self):

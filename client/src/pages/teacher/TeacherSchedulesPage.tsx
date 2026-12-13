@@ -1,18 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, Clock3, MapPin } from 'lucide-react';
-import { useSchedules, useTerms } from '../../hooks/Schedule.hooks';
+import { CalendarDays, Clock3, LayoutGrid, List, MapPin } from 'lucide-react';
+import { useDepartments, useSchedules, useTerms } from '../../hooks/Schedule.hooks';
 import { useMe } from '../../hooks/useAuth';
 import {
   Alert,
   Badge,
+  Button,
   Card,
   EmptyState,
   LoadingState,
   PageHeader,
   SegmentedControl,
+  SelectField,
 } from '../../components/ui';
 import type { Schedule } from '../../types/Types';
 import {
+  assignOverlapLanes,
   formatHour,
   formatTime,
   placementFor,
@@ -36,17 +39,45 @@ const isAsynchronous = (schedule: Schedule) =>
   schedule.mode === 'async' ||
   schedule.mode_display?.toLowerCase() === 'asynchronous';
 
-export default function TeacherSchedulesPage() {
+const cleanProfessorName = (name?: string | null) =>
+  (name ?? '').replace(/^demo_/, '').trim();
+
+export default function TeacherSchedulesPage({
+  isDepartmentHeadView = false,
+}: {
+  isDepartmentHeadView?: boolean;
+}) {
   const { data: user } = useMe({ enabled: true });
   const teacherId = user?.professor?.id;
   const { data: terms } = useTerms();
+  const { data: headedDepartments } = useDepartments({
+    headed: 'me',
+    enabled: isDepartmentHeadView,
+  });
+  const headedDepartment = headedDepartments?.[0] ?? null;
+
+  const canTogglePersonal = Boolean(teacherId);
+  const [viewScope, setViewScope] = useState<'department' | 'personal'>(
+    'department'
+  );
+  const effectiveScope: 'department' | 'personal' = isDepartmentHeadView
+    ? viewScope === 'personal' && canTogglePersonal
+      ? 'personal'
+      : 'department'
+    : 'personal';
+
   const [dayFilter, setDayFilter] = useState<DayFilter>('all');
+  const [sectionFilter, setSectionFilter] = useState<string>('');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'list' : 'grid'
+  );
   const gridRef = useRef<HTMLDivElement>(null);
 
-  const { data: schedules, isLoading, isError } = useSchedules({
-    teacherId,
-    enabled: !!teacherId,
-  });
+  const { data: schedules, isLoading, isError } = useSchedules(
+    effectiveScope === 'department'
+      ? { scope: 'department', enabled: isDepartmentHeadView }
+      : { teacherId, enabled: !!teacherId }
+  );
 
   const resolvedSchedules: Schedule[] = useMemo(
     () => schedules ?? [],
@@ -63,19 +94,43 @@ export default function TeacherSchedulesPage() {
     [resolvedSchedules]
   );
 
+  const sectionOptions = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const schedule of sortedSchedules) {
+      if (schedule.section_id && schedule.section_name) {
+        map.set(schedule.section_id, schedule.section_name);
+      }
+    }
+    return Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1]));
+  }, [sortedSchedules]);
+
+  const scopedSchedules = useMemo(
+    () =>
+      effectiveScope === 'department' && sectionFilter
+        ? sortedSchedules.filter(
+            (schedule) => String(schedule.section_id) === sectionFilter
+          )
+        : sortedSchedules,
+    [sortedSchedules, effectiveScope, sectionFilter]
+  );
+
   const filteredSchedules = useMemo(
     () =>
       dayFilter === 'all'
-        ? sortedSchedules
-        : sortedSchedules.filter(
+        ? scopedSchedules
+        : scopedSchedules.filter(
             (schedule) => String(schedule.day) === dayFilter
           ),
-    [sortedSchedules, dayFilter]
+    [scopedSchedules, dayFilter]
   );
 
   const synchronousSchedules = useMemo(
     () => filteredSchedules.filter((schedule) => !isAsynchronous(schedule)),
     [filteredSchedules]
+  );
+  const gridLanes = useMemo(
+    () => assignOverlapLanes(synchronousSchedules),
+    [synchronousSchedules]
   );
 
   const asynchronousSchedules = useMemo(
@@ -98,61 +153,155 @@ export default function TeacherSchedulesPage() {
   );
 
   const dayOptions = [
-    { value: 'all' as const, label: 'All days', count: sortedSchedules.length },
+    { value: 'all' as const, label: 'All days', count: scopedSchedules.length },
     ...DAYS.map((day, index) => ({
       value: String(index) as Exclude<DayFilter, 'all'>,
       label: day.short,
-      count: sortedSchedules.filter((schedule) => schedule.day === index)
-        .length,
+      count: scopedSchedules.filter((schedule) => schedule.day === index).length,
     })),
   ];
 
   useEffect(() => {
     gridRef.current?.scrollTo({ top: 0, left: 0 });
-  }, [schedules, dayFilter, startHour, endHour]);
+  }, [schedules, dayFilter, sectionFilter, effectiveScope, startHour, endHour]);
 
   const activeTerm = (terms ?? []).find((term) => term.is_active);
   const termLabel = activeTerm?.name ?? 'No active term';
+  const showProfInBlock = isDepartmentHeadView && effectiveScope === 'department';
+  const showCardView = isDepartmentHeadView && viewMode === 'list';
 
   return (
     <section className='w-full space-y-6'>
       <PageHeader
         eyebrow={
-          user?.role === 'department_head' ? 'Department Head' : 'Teacher'
+          isDepartmentHeadView
+            ? headedDepartment?.name || 'Department Head'
+            : user?.role === 'department_head'
+              ? 'Department Head'
+              : 'Teacher'
         }
-        title='My schedules'
-        description={termLabel}
+        title={isDepartmentHeadView ? 'Schedules' : 'My schedules'}
+        description={
+          isDepartmentHeadView
+            ? `${termLabel} · ${
+                effectiveScope === 'department'
+                  ? 'Viewing entire department schedule'
+                  : 'Viewing your personal classes'
+              }`
+            : termLabel
+        }
+        actions={
+          isDepartmentHeadView && canTogglePersonal ? (
+            <SegmentedControl<'department' | 'personal'>
+              label='Schedule scope'
+              options={[
+                { value: 'department', label: 'Department Schedule' },
+                { value: 'personal', label: 'My Schedule' },
+              ]}
+              value={effectiveScope}
+              onChange={(next) => {
+                setViewScope(next);
+                setSectionFilter('');
+                setDayFilter('all');
+              }}
+            />
+          ) : undefined
+        }
       />
 
       {isLoading ? (
-        <LoadingState label='Loading your schedules…' />
+        <LoadingState label='Loading schedules…' />
       ) : isError ? (
-        <Alert tone='danger' title='Unable to load your schedules'>
+        <Alert tone='danger' title='Unable to load schedules'>
           Please refresh the page or try again later.
         </Alert>
       ) : resolvedSchedules.length === 0 ? (
         <EmptyState
           icon={CalendarDays}
           title='No schedules yet'
-          description='Your weekly timetable will appear here once classes are scheduled.'
+          description={
+            effectiveScope === 'department'
+              ? 'No classes have been scheduled for your department in the active term yet.'
+              : 'Your weekly timetable will appear here once classes are scheduled.'
+          }
         />
       ) : (
         <>
-          <div className='lg:hidden'>
-            <SegmentedControl
-              label='Filter by day'
-              options={dayOptions}
-              value={dayFilter}
-              onChange={setDayFilter}
-            />
-          </div>
+          {isDepartmentHeadView ? (
+            <div className='space-y-3 rounded-card border border-border bg-surface p-3 sm:p-4'>
+              <div className='flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between'>
+                {effectiveScope === 'department' ? (
+                  <SelectField
+                    id='dept-schedule-section'
+                    label='Section'
+                    value={sectionFilter}
+                    onValueChange={(value) => setSectionFilter(value)}
+                    containerClassName='w-full sm:max-w-xs'
+                    className='max-sm:h-9'
+                  >
+                    <option value=''>All Sections</option>
+                    {sectionOptions.map(([id, name]) => (
+                      <option key={id} value={String(id)}>
+                        {name}
+                      </option>
+                    ))}
+                  </SelectField>
+                ) : (
+                  <p className='text-body-sm text-text-secondary'>
+                    Showing {filteredSchedules.length} personal class
+                    {filteredSchedules.length === 1 ? '' : 'es'}
+                  </p>
+                )}
 
-          <div className='space-y-3 lg:hidden'>
+                <div className='hidden items-center gap-2 lg:flex'>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='secondary'
+                    icon={
+                      viewMode === 'grid' ? (
+                        <List size={15} aria-hidden='true' />
+                      ) : (
+                        <LayoutGrid size={15} aria-hidden='true' />
+                      )
+                    }
+                    onClick={() =>
+                      setViewMode((prev) => (prev === 'grid' ? 'list' : 'grid'))
+                    }
+                  >
+                    {viewMode === 'grid' ? 'List View' : 'Grid View'}
+                  </Button>
+                </div>
+              </div>
+
+              <SegmentedControl
+                label='Filter by day'
+                options={dayOptions}
+                value={dayFilter}
+                onChange={setDayFilter}
+              />
+            </div>
+          ) : (
+            <div className='lg:hidden'>
+              <SegmentedControl
+                label='Filter by day'
+                options={dayOptions}
+                value={dayFilter}
+                onChange={setDayFilter}
+              />
+            </div>
+          )}
+
+          <div
+            className={
+              showCardView ? 'grid gap-3 md:grid-cols-2' : 'space-y-3 lg:hidden'
+            }
+          >
             {filteredSchedules.length === 0 ? (
               <EmptyState
                 icon={CalendarDays}
-                title='No classes on this day'
-                description='Choose another day to see your schedule.'
+                title='No classes match your filters'
+                description='Choose another section or day to see scheduled classes.'
               />
             ) : (
               filteredSchedules.map((schedule) => (
@@ -164,6 +313,9 @@ export default function TeacherSchedulesPage() {
                       </p>
                       <p className='text-body-sm text-text-secondary'>
                         Section {schedule.section_name}
+                        {showProfInBlock && schedule.prof_name
+                          ? ` · ${cleanProfessorName(schedule.prof_name)}`
+                          : ''}
                       </p>
                     </div>
                     <Badge tone='green'>{schedule.mode_display}</Badge>
@@ -224,7 +376,7 @@ export default function TeacherSchedulesPage() {
             )}
           </div>
 
-          {synchronousSchedules.length > 0 && (
+          {synchronousSchedules.length > 0 && !showCardView && (
             <div
               ref={gridRef}
               className='hidden overflow-auto rounded-card border border-border bg-surface lg:block lg:max-h-[70vh]'
@@ -263,17 +415,36 @@ export default function TeacherSchedulesPage() {
 
                   {synchronousSchedules.map((schedule) => {
                     const placement = placementFor(schedule, startHour);
+                    const laneInfo = gridLanes.get(schedule) ?? {
+                      lane: 0,
+                      laneCount: 1,
+                    };
                     const { isCompact, timeLabel: timeRange } = placement;
+                    const profLabel = showProfInBlock
+                      ? cleanProfessorName(schedule.prof_name)
+                      : '';
 
                     return (
                       <div
                         key={schedule.id}
-                        className='m-1 flex min-h-0 min-w-0 flex-col justify-between gap-1 overflow-hidden rounded-control border border-apple-green-300 bg-apple-green-50 p-1.5 leading-tight'
+                        className={`flex min-h-0 min-w-0 flex-col justify-between gap-1 overflow-hidden rounded-control border border-apple-green-300 bg-apple-green-50 p-1.5 leading-tight ${
+                          laneInfo.laneCount > 1 ? 'my-1' : 'm-1'
+                        }`}
                         style={{
                           gridColumn: placement.dayColumn,
                           gridRow: `${placement.startRow} / span ${placement.rowSpan}`,
+                          ...(laneInfo.laneCount > 1
+                            ? {
+                                width: `calc(${100 / laneInfo.laneCount}% - 4px)`,
+                                marginLeft: `calc(${
+                                  (100 / laneInfo.laneCount) * laneInfo.lane
+                                }% + 2px)`,
+                              }
+                            : {}),
                         }}
-                        title={`${schedule.subject_label} · Section ${schedule.section_name} · ${timeRange} · ${schedule.room_name ?? 'Online'}`}
+                        title={`${schedule.subject_label} · Section ${schedule.section_name}${
+                          profLabel ? ` · ${profLabel}` : ''
+                        } · ${timeRange} · ${schedule.room_name ?? 'Online'}`}
                       >
                         <div className='min-h-0 min-w-0'>
                           <div className='flex items-start justify-between gap-1'>
@@ -286,6 +457,7 @@ export default function TeacherSchedulesPage() {
                           </div>
                           <p className='line-clamp-1 text-[11px] leading-tight text-apple-green-800'>
                             Section {schedule.section_name}
+                            {profLabel ? ` · ${profLabel}` : ''}
                           </p>
                           {!isCompact && (
                             <p className='line-clamp-2 text-[11px] leading-tight text-apple-green-700'>
@@ -327,6 +499,9 @@ export default function TeacherSchedulesPage() {
                         </p>
                         <p className='text-caption text-text-secondary'>
                           Section {schedule.section_name}
+                          {showProfInBlock && schedule.prof_name
+                            ? ` · ${cleanProfessorName(schedule.prof_name)}`
+                            : ''}
                         </p>
                       </div>
                       <Badge tone='neutral'>{schedule.mode_display}</Badge>

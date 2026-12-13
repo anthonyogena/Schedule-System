@@ -30,6 +30,11 @@ const navItems: AppNavItem[] = [
     label: 'Assignments',
     to: '/department-head/assignments',
   },
+  {
+    icon: Calendar,
+    label: 'Schedules',
+    to: '/department-head/schedules',
+  },
 ];
 
 export default function DepartmentHeadLayout() {
@@ -55,11 +60,6 @@ export default function DepartmentHeadLayout() {
                 icon: Settings,
                 label: 'My Preferences',
                 to: '/department-head/my-preferences',
-              },
-              {
-                icon: Calendar,
-                label: 'My Schedules',
-                to: '/department-head/my-schedules',
               },
             ]
           : navItems

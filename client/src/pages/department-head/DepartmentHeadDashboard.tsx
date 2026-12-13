@@ -11,7 +11,6 @@ import {
   Layers,
   Search,
   Send,
-  Sparkles,
   X,
   XCircle,
 } from 'lucide-react';
@@ -23,7 +22,6 @@ import {
 import {
   useDepartments,
   useExportSchedule,
-  useGenerateSchedule,
   useProfessorSubjects,
   useScheduleRuns,
   useTerms,
@@ -66,7 +64,12 @@ import { useToast } from '../../hooks/useToast';
 import { useMe } from '../../hooks/useAuth';
 import DepartmentCreateAssignment from './components/DepartmentCreateAssignment';
 
-type View = 'submissions' | 'modality' | 'assignments' | 'published';
+type View =
+  | 'submissions'
+  | 'assignments'
+  | 'qualifications'
+  | 'modality'
+  | 'published';
 type StatusFilter = 'all' | 'submitted' | 'published' | 'rejected';
 
 const STATUS_TONE = {
@@ -641,7 +644,7 @@ export default function DepartmentHeadDashboard() {
   const { data: terms } = useTerms();
   const { data: scheduleRuns } = useScheduleRuns();
   const exportScheduleMutation = useExportSchedule();
-  const generateScheduleMutation = useGenerateSchedule();
+  const [exportOpen, setExportOpen] = useState(false);
   const [exportFormat, setExportFormat] = useState<'pdf' | 'xlsx' | null>(null);
 
   const activeTermId = useMemo(
@@ -660,39 +663,6 @@ export default function DepartmentHeadDashboard() {
     }
     return runs[0].id;
   }, [scheduleRuns, activeTermId]);
-
-  const handleGenerateDepartmentSchedule = async () => {
-    if (!effectiveDeptId || !activeTermId) {
-      toast.addToast({
-        type: 'warning',
-        title: 'Select an active term and department first',
-      });
-      return;
-    }
-    try {
-      const res = await generateScheduleMutation.mutateAsync({
-        algorithm: 'min_conflicts',
-        term_id: activeTermId,
-        department_id: effectiveDeptId,
-        auto_assign: false,
-      });
-      toast.addToast({
-        type: res.feasible ? 'success' : 'warning',
-        title: `${effectiveDept?.name ?? 'Department'} schedule generated`,
-        description: `Placed ${res.class_count} class(es) · ${res.unplaced.length} unplaced${
-          res.preserved_other_classes
-            ? ` · preserved ${res.preserved_other_classes} classes from other departments`
-            : ''
-        }.`,
-      });
-    } catch (error) {
-      toast.addToast({
-        type: 'error',
-        title: 'Failed to generate department schedule',
-        description: error instanceof Error ? error.message : undefined,
-      });
-    }
-  };
 
   const handleExportDepartmentSchedule = async (format: 'pdf' | 'xlsx') => {
     if (!activeRunId) {
@@ -723,6 +693,7 @@ export default function DepartmentHeadDashboard() {
       anchor.click();
       document.body.removeChild(anchor);
       URL.revokeObjectURL(url);
+      setExportOpen(false);
     } catch {
       toast.addToast({
         type: 'error',
@@ -938,12 +909,17 @@ export default function DepartmentHeadDashboard() {
 
   const viewOptions: SegmentedOption<View>[] = [
     { value: 'submissions', label: 'Submissions', count: submittedCount },
+    { value: 'assignments', label: 'Teaching Loads' },
+    {
+      value: 'qualifications',
+      label: 'Subject Qualifications',
+      count: profSubjectsQuery.data?.length,
+    },
     {
       value: 'modality',
       label: 'Sync / Async Modality',
       count: profSubjectsQuery.data?.length,
     },
-    { value: 'assignments', label: 'Faculty Assignments' },
     { value: 'published', label: 'Published Summary', count: publishedCount },
   ];
 
@@ -958,39 +934,17 @@ export default function DepartmentHeadDashboard() {
     <section className='w-full space-y-6'>
       <PageHeader
         title='Department Head Dashboard'
-        description='Review professor preferences, configure course delivery modality, and manage faculty assignments.'
+        description='Step 1: Review Preferences → Step 2: Assign Teaching Loads → Step 3: Submit to Registrar'
         actions={
-          <div className='flex flex-wrap items-center gap-2'>
-            <Button
-              size='sm'
-              icon={<Sparkles size={14} aria-hidden='true' />}
-              loading={generateScheduleMutation.isPending}
-              disabled={!effectiveDeptId || !activeTermId}
-              onClick={handleGenerateDepartmentSchedule}
-            >
-              Generate Dept Schedule
-            </Button>
-            <Button
-              size='sm'
-              variant='secondary'
-              icon={<Download size={14} aria-hidden='true' />}
-              loading={exportFormat === 'pdf'}
-              disabled={!activeRunId || exportFormat !== null}
-              onClick={() => handleExportDepartmentSchedule('pdf')}
-            >
-              Export PDF
-            </Button>
-            <Button
-              size='sm'
-              variant='secondary'
-              icon={<Download size={14} aria-hidden='true' />}
-              loading={exportFormat === 'xlsx'}
-              disabled={!activeRunId || exportFormat !== null}
-              onClick={() => handleExportDepartmentSchedule('xlsx')}
-            >
-              Export Excel
-            </Button>
-          </div>
+          <Button
+            size='sm'
+            variant='secondary'
+            icon={<Download size={14} aria-hidden='true' />}
+            disabled={!activeRunId || exportFormat !== null}
+            onClick={() => setExportOpen(true)}
+          >
+            Export
+          </Button>
         }
       />
 
@@ -1002,7 +956,13 @@ export default function DepartmentHeadDashboard() {
         className='w-full sm:w-fit'
       />
 
-      {activeTab === 'assignments' && <DepartmentCreateAssignment />}
+      {activeTab === 'assignments' && (
+        <DepartmentCreateAssignment section='loads' />
+      )}
+
+      {activeTab === 'qualifications' && (
+        <DepartmentCreateAssignment section='qualifications' />
+      )}
 
       {activeTab === 'modality' && (
         <ModalityPanel
@@ -1542,6 +1502,48 @@ export default function DepartmentHeadDashboard() {
             )}
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={exportOpen}
+        onClose={() => {
+          if (!exportFormat) setExportOpen(false);
+        }}
+        title='Export department schedule'
+        description={
+          effectiveDept
+            ? `Exporting ${effectiveDept.name}. Choose a format to download.`
+            : 'Choose a format to download your department schedule.'
+        }
+        size='sm'
+        footer={
+          <Button
+            variant='secondary'
+            onClick={() => setExportOpen(false)}
+            disabled={exportFormat !== null}
+          >
+            Cancel
+          </Button>
+        }
+      >
+        <div className='grid gap-2'>
+          <Button
+            variant='secondary'
+            onClick={() => handleExportDepartmentSchedule('pdf')}
+            loading={exportFormat === 'pdf'}
+            disabled={exportFormat !== null}
+          >
+            PDF
+          </Button>
+          <Button
+            variant='secondary'
+            onClick={() => handleExportDepartmentSchedule('xlsx')}
+            loading={exportFormat === 'xlsx'}
+            disabled={exportFormat !== null}
+          >
+            Excel (XLSX)
+          </Button>
+        </div>
       </Modal>
 
       <ConfirmDialog

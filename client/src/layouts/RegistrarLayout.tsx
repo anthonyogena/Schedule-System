@@ -7,10 +7,7 @@ import {
   LayoutDashboard,
   Users,
 } from 'lucide-react';
-import { useState } from 'react';
 import { AppShell, type AppNavItem } from '../components/layout/AppShell';
-import { IconButton } from '../components/ui';
-import TimetableSidepanel from '../components/registrar/TimetableSidepanel';
 
 const navItems: AppNavItem[] = [
   {
@@ -41,42 +38,21 @@ const navItems: AppNavItem[] = [
   },
   {
     icon: CalendarDays,
-    label: 'Timetable',
-    to: '/registrar/timetable',
+    label: 'Schedules',
+    to: '/registrar/schedules',
   },
 ];
 
 export default function RegistrarLayout() {
-  const [isTimetableOpen, setIsTimetableOpen] = useState(false);
-
   return (
-    <>
-      <AppShell
-        roleLabel='Registrar'
-        logoIcon={LayoutDashboard}
-        navItems={navItems}
-        userInitials='RC'
-        userName='Registrar Office'
-        headerAction={
-          <IconButton
-            label='Open timetable panel'
-            variant='secondary'
-            size='sm'
-            onClick={() => setIsTimetableOpen(true)}
-            className='relative'
-          >
-            <CalendarDays size={18} aria-hidden='true' />
-            <span className='absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-apple-green-500' />
-          </IconButton>
-        }
-      >
-        <Outlet />
-      </AppShell>
-
-      <TimetableSidepanel
-        isOpen={isTimetableOpen}
-        onClose={() => setIsTimetableOpen(false)}
-      />
-    </>
+    <AppShell
+      roleLabel='Registrar'
+      logoIcon={LayoutDashboard}
+      navItems={navItems}
+      userInitials='RC'
+      userName='Registrar Office'
+    >
+      <Outlet />
+    </AppShell>
   );
 }
