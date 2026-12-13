@@ -7,6 +7,7 @@ import type {
   CourseComponent,
   CreateAssignmentPayload,
   Department,
+  DepartmentLoadSubmission,
   GenerateSchedulePayload,
   GenerateScheduleResponse,
   GenerateFromPublishedPayload,
@@ -337,7 +338,7 @@ class ScheduleService {
         {
           order: 1,
           mode: payload.type,
-          duration_slots: durationByMode[payload.type],
+          duration_slots: payload.duration_slots ?? durationByMode[payload.type],
         },
       ],
     };
@@ -353,6 +354,61 @@ class ScheduleService {
       }
     );
 
+    return data;
+  }
+
+  async updateAssignment(
+    id: number,
+    payload: Partial<{
+      prof: number;
+      subject: number;
+      section: number;
+      term: number;
+      meetings: { order: number; mode: 'sync' | 'lab' | 'async'; duration_slots: number }[];
+    }>
+  ) {
+    const data: CourseAssignmentDetail = await apiJson(
+      `${BASE_URL}/api/assignments/${id}/`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    return data;
+  }
+
+  async deleteAssignment(id: number) {
+    await apiVoid(`${BASE_URL}/api/assignments/${id}/`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  async getDepartmentLoadSubmissions(termId?: number | null) {
+    const query = termId ? `?term=${encodeURIComponent(String(termId))}` : '';
+    const data: DepartmentLoadSubmission[] = await apiJson(
+      `${BASE_URL}/api/department-load-submissions/${query}`
+    );
+    return data;
+  }
+
+  async updateDepartmentLoadSubmissionStatus(
+    departmentId: number,
+    payload: {
+      term_id?: number | null;
+      action: 'submit' | 'reopen' | 'lock' | 'unlock';
+      notes?: string;
+    }
+  ) {
+    const data: DepartmentLoadSubmission = await apiJson(
+      `${BASE_URL}/api/department-load-submissions/${departmentId}/status/`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
     return data;
   }
 

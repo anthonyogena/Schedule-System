@@ -51,6 +51,7 @@ def run(
             mode=meeting_map[p.meeting_id].mode,
         )
         for p in placed.values()
+        if p.meeting_id not in scenario.fixed_placements
     ]
     classes.sort(key=lambda c: (c.day, c.start))
 

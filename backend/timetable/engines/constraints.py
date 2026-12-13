@@ -101,11 +101,15 @@ def hard_violations(scenario: Scenario, placed: Dict[int, Placement]) -> List[st
     for placement in valid_placed.values():
         by_day[placement.day].append(placement)
 
+    fixed_ids = set(scenario.fixed_placements.keys())
+
     for day, placements in by_day.items():
         for i in range(len(placements)):
             for j in range(i + 1, len(placements)):
                 a = placements[i]
                 b = placements[j]
+                if a.meeting_id in fixed_ids and b.meeting_id in fixed_ids:
+                    continue
                 meeting_a = meeting_map[a.meeting_id]
                 meeting_b = meeting_map[b.meeting_id]
                 duration_a = minutes(scenario, meeting_a.duration_slots)
@@ -140,6 +144,8 @@ def hard_violations(scenario: Scenario, placed: Dict[int, Placement]) -> List[st
     }
 
     for placement in valid_placed.values():
+        if placement.meeting_id in fixed_ids:
+            continue
         meeting = meeting_map[placement.meeting_id]
         duration = minutes(scenario, meeting.duration_slots)
 
@@ -234,6 +240,8 @@ def soft_violations(scenario: Scenario, placed: Dict[int, Placement]) -> List[st
     warnings: List[str] = []
     
     for placement in placed.values():
+        if placement.meeting_id in scenario.fixed_placements:
+            continue
         meeting = meeting_map[placement.meeting_id]
         room = room_map.get(placement.room_id)
         if room and room_type_fallback(meeting, room):

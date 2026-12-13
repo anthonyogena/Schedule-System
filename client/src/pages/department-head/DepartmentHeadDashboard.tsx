@@ -11,6 +11,7 @@ import {
   Layers,
   Search,
   Send,
+  Sparkles,
   X,
   XCircle,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import {
 import {
   useDepartments,
   useExportSchedule,
+  useGenerateSchedule,
   useProfessorSubjects,
   useScheduleRuns,
   useTerms,
@@ -539,20 +541,58 @@ export default function DepartmentHeadDashboard() {
   const { data: terms } = useTerms();
   const { data: scheduleRuns } = useScheduleRuns();
   const exportScheduleMutation = useExportSchedule();
+  const generateScheduleMutation = useGenerateSchedule();
   const [exportFormat, setExportFormat] = useState<'pdf' | 'xlsx' | null>(null);
+
+  const activeTermId = useMemo(
+    () => (terms ?? []).find((t) => t.is_active)?.id ?? (terms ?? [])[0]?.id ?? null,
+    [terms]
+  );
 
   const activeRunId = useMemo(() => {
     const runs = scheduleRuns ?? [];
     if (runs.length === 0) return null;
-    const activeTerm = (terms ?? []).find((t) => t.is_active);
-    if (activeTerm) {
-      const termRuns = runs.filter((r) => r.term === activeTerm.id);
+    if (activeTermId) {
+      const termRuns = runs.filter((r) => r.term === activeTermId);
       if (termRuns.length > 0) {
         return termRuns[0].id;
       }
     }
     return runs[0].id;
-  }, [scheduleRuns, terms]);
+  }, [scheduleRuns, activeTermId]);
+
+  const handleGenerateDepartmentSchedule = async () => {
+    if (!effectiveDeptId || !activeTermId) {
+      toast.addToast({
+        type: 'warning',
+        title: 'Select an active term and department first',
+      });
+      return;
+    }
+    try {
+      const res = await generateScheduleMutation.mutateAsync({
+        algorithm: 'min_conflicts',
+        term_id: activeTermId,
+        department_id: effectiveDeptId,
+        auto_assign: false,
+      });
+      toast.addToast({
+        type: res.feasible ? 'success' : 'warning',
+        title: `${effectiveDept?.name ?? 'Department'} schedule generated`,
+        description: `Placed ${res.class_count} class(es) · ${res.unplaced.length} unplaced${
+          res.preserved_other_classes
+            ? ` · preserved ${res.preserved_other_classes} classes from other departments`
+            : ''
+        }.`,
+      });
+    } catch (error) {
+      toast.addToast({
+        type: 'error',
+        title: 'Failed to generate department schedule',
+        description: error instanceof Error ? error.message : undefined,
+      });
+    }
+  };
 
   const handleExportDepartmentSchedule = async (format: 'pdf' | 'xlsx') => {
     if (!activeRunId) {
@@ -820,7 +860,16 @@ export default function DepartmentHeadDashboard() {
         title='Department Head Dashboard'
         description='Review professor preferences, configure course delivery modality, and manage faculty assignments.'
         actions={
-          <div className='flex items-center gap-2'>
+          <div className='flex flex-wrap items-center gap-2'>
+            <Button
+              size='sm'
+              icon={<Sparkles size={14} aria-hidden='true' />}
+              loading={generateScheduleMutation.isPending}
+              disabled={!effectiveDeptId || !activeTermId}
+              onClick={handleGenerateDepartmentSchedule}
+            >
+              Generate Dept Schedule
+            </Button>
             <Button
               size='sm'
               variant='secondary'

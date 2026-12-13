@@ -10,6 +10,8 @@ from .analytics.views import (
 )
 from .views import (
     AutoAssignView,
+    DepartmentLoadSubmissionActionView,
+    DepartmentLoadSubmissionListView,
     FeasibilityView,
     ScheduleGenerateView,
     ScheduleGenerateFromPublishedView,
@@ -53,6 +55,16 @@ router.register("professor/busy-blocks", ProfessorBusyBlockViewSet, basename="pr
 urlpatterns = [
     path("schedules/auto-assign", AutoAssignView.as_view(), name="schedule-auto-assign"),
     path("schedules/auto-assign/", AutoAssignView.as_view(), name="schedule-auto-assign-slash"),
+    path(
+        "department-load-submissions/",
+        DepartmentLoadSubmissionListView.as_view(),
+        name="department-load-submission-list",
+    ),
+    path(
+        "department-load-submissions/<int:department_id>/status/",
+        DepartmentLoadSubmissionActionView.as_view(),
+        name="department-load-submission-action",
+    ),
     path("schedules/feasibility", FeasibilityView.as_view(), name="schedule-feasibility"),
     path("schedules/feasibility/", FeasibilityView.as_view(), name="schedule-feasibility-slash"),
     path("schedules/generate", ScheduleGenerateView.as_view(), name="schedule-generate"),

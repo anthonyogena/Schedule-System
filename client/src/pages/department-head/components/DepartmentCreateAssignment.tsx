@@ -1,16 +1,22 @@
 import { useState, type FormEvent } from 'react';
-import { Building2, ClipboardList, Trash2, Zap } from 'lucide-react';
+import { Building2, ClipboardList, Edit2, Lock, Plus, Send, Trash2, Unlock, Zap } from 'lucide-react';
 import {
   useAllAssignments,
   useAutoAssign,
+  useCreateAssignment,
+  useDeleteAssignment,
+  useDepartmentLoadSubmissions,
   useDepartments,
   useProfessorSubjects,
   useCreateProfessorSubject,
   useDeleteProfessorSubject,
   useProfessorsByDepartment,
+  useSections,
   useSubjectsByDepartment,
   useTerms,
+  useUpdateAssignment,
   useUpdateAssignmentModality,
+  useUpdateDepartmentLoadSubmissionStatus,
 } from '../../../hooks/Schedule.hooks';
 import {
   Alert,
@@ -22,18 +28,42 @@ import {
   CardTitle,
   EmptyState,
   IconButton,
+  Modal,
   SelectField,
   Table,
   TableContainer,
   TBody,
   TD,
+  TextField,
   TH,
   THead,
   TR,
 } from '../../../components/ui';
 import { ConfirmDialog } from '../../../components/shared/ConfirmDialog';
 import { useToast } from '../../../hooks/useToast';
-import type { AutoAssignResult } from '../../../types/Types';
+import { apiErrorMessage } from '../../../services/http';
+import type { AutoAssignResult, CourseAssignmentDetail } from '../../../types/Types';
+
+const DEPARTMENT_PROGRAM_RULES: [string, string[]][] = [
+  ['hospitality', ['BSHM']],
+  ['office administration', ['BSOA']],
+  ['teacher education', ['BSED']],
+  ['education', ['BSED']],
+  ['computer', ['BSCS', 'BSIT', 'BSIS']],
+  ['social sciences', ['BSPSYCH']],
+  ['psychology', ['BSPSYCH']],
+  ['languages', ['BAJ']],
+  ['communication', ['BAJ']],
+  ['management', ['BSBM']],
+];
+
+function departmentPrograms(deptName?: string): string[] {
+  const lower = (deptName ?? '').toLowerCase();
+  for (const [kw, progs] of DEPARTMENT_PROGRAM_RULES) {
+    if (lower.includes(kw)) return progs;
+  }
+  return [];
+}
 
 export default function DepartmentCreateAssignment() {
   const [selectedDeptId, setSelectedDeptId] = useState<number | null>(null);
@@ -42,6 +72,17 @@ export default function DepartmentCreateAssignment() {
   const [autoAssignSummary, setAutoAssignSummary] =
     useState<AutoAssignResult | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{
+    id: number;
+    label: string;
+  } | null>(null);
+  const [loadModalOpen, setLoadModalOpen] = useState(false);
+  const [editingLoad, setEditingLoad] = useState<CourseAssignmentDetail | null>(null);
+  const [loadProfId, setLoadProfId] = useState('');
+  const [loadSubjectId, setLoadSubjectId] = useState('');
+  const [loadSectionId, setLoadSectionId] = useState('');
+  const [loadMode, setLoadMode] = useState<'sync' | 'lab'>('sync');
+  const [loadDuration, setLoadDuration] = useState(2);
+  const [deleteLoadTarget, setDeleteLoadTarget] = useState<{
     id: number;
     label: string;
   } | null>(null);
@@ -74,6 +115,12 @@ export default function DepartmentCreateAssignment() {
     departmentId: effectiveDeptId,
     enabled: Boolean(effectiveDeptId),
   });
+  const sectionsQuery = useSections({ includeInactive: false });
+  const loadSubmissionsQuery = useDepartmentLoadSubmissions(effectiveTermId);
+  const updateSubmissionStatus = useUpdateDepartmentLoadSubmissionStatus();
+  const createLoad = useCreateAssignment();
+  const updateLoad = useUpdateAssignment();
+  const deleteLoad = useDeleteAssignment();
   const autoAssign = useAutoAssign();
   const updateModality = useUpdateAssignmentModality();
 
@@ -83,6 +130,19 @@ export default function DepartmentCreateAssignment() {
   const subjects = subjectsQuery.data ?? [];
   const assignments = professorSubjectsQuery.data ?? [];
   const teachingLoads = teachingLoadsQuery.data ?? [];
+  const currentSubmission = (loadSubmissionsQuery.data ?? []).find(
+    (row) => row.department_id === effectiveDeptId
+  );
+  const loadStatus = currentSubmission?.status ?? 'draft';
+  const isLoadLocked = loadStatus === 'submitted' || loadStatus === 'locked';
+
+  const currentDept = deptList.find((d) => d.id === effectiveDeptId);
+  const allowedPrograms = departmentPrograms(currentDept?.name);
+  const deptSections = (sectionsQuery.data ?? []).filter((sec) => {
+    if (allowedPrograms.length === 0) return true;
+    const prog = (sec.program ?? '').toUpperCase();
+    return prog ? allowedPrograms.includes(prog) : true;
+  });
 
   const closeDelete = () => setDeleteTarget(null);
 
@@ -99,13 +159,126 @@ export default function DepartmentCreateAssignment() {
         title: 'Auto-assignment complete',
         description: `${result.created} created · ${result.skipped_existing} already assigned · ${result.unmatched} unmatched.`,
       });
-    } catch {
+    } catch (error) {
       toast.addToast({
         type: 'error',
         title: 'Auto-assignment failed',
+        description: apiErrorMessage(error) || undefined,
       });
     }
     setAutoAssignConfirmOpen(false);
+  };
+
+  const handleSubmissionAction = async (action: 'submit' | 'reopen') => {
+    if (!effectiveDeptId || !effectiveTermId) return;
+    try {
+      await updateSubmissionStatus.mutateAsync({
+        departmentId: effectiveDeptId,
+        payload: { term_id: effectiveTermId, action },
+      });
+      toast.addToast({
+        type: 'success',
+        title:
+          action === 'submit'
+            ? 'Teaching load submitted to Registrar'
+            : 'Teaching load reopened for editing',
+      });
+    } catch (error) {
+      toast.addToast({
+        type: 'error',
+        title:
+          action === 'submit'
+            ? 'Could not submit teaching load'
+            : 'Could not reopen teaching load',
+        description: apiErrorMessage(error) || undefined,
+      });
+    }
+  };
+
+  const openAddLoadModal = () => {
+    setEditingLoad(null);
+    setLoadProfId('');
+    setLoadSubjectId('');
+    setLoadSectionId('');
+    setLoadMode('sync');
+    setLoadDuration(2);
+    setLoadModalOpen(true);
+  };
+
+  const openEditLoadModal = (load: CourseAssignmentDetail) => {
+    const firstSlot = load.meetings[0];
+    setEditingLoad(load);
+    setLoadProfId(String(load.prof));
+    setLoadSubjectId(String(load.subject));
+    setLoadSectionId(String(load.section));
+    setLoadMode(firstSlot?.mode === 'lab' ? 'lab' : 'sync');
+    setLoadDuration(firstSlot?.duration_slots ?? 2);
+    setLoadModalOpen(true);
+  };
+
+  const handleSaveLoad = async () => {
+    if (!loadProfId || !loadSubjectId || !loadSectionId) {
+      toast.addToast({
+        type: 'warning',
+        title: 'Select professor, subject, and section.',
+      });
+      return;
+    }
+    try {
+      if (editingLoad) {
+        await updateLoad.mutateAsync({
+          id: editingLoad.id,
+          payload: {
+            prof: Number(loadProfId),
+            subject: Number(loadSubjectId),
+            section: Number(loadSectionId),
+            ...(effectiveTermId ? { term: effectiveTermId } : {}),
+            meetings: [
+              {
+                order: 1,
+                mode: loadMode,
+                duration_slots: Math.max(1, loadDuration),
+              },
+            ],
+          },
+        });
+        toast.addToast({ type: 'success', title: 'Teaching load updated.' });
+      } else {
+        await createLoad.mutateAsync({
+          teacher: Number(loadProfId),
+          course: Number(loadSubjectId),
+          section: Number(loadSectionId),
+          academic_term: effectiveTermId ?? undefined,
+          type: loadMode,
+          duration_slots: Math.max(1, loadDuration),
+        });
+        toast.addToast({ type: 'success', title: 'Teaching load created.' });
+      }
+      setLoadModalOpen(false);
+    } catch (error) {
+      toast.addToast({
+        type: 'error',
+        title: editingLoad
+          ? 'Failed to update teaching load.'
+          : 'Failed to create teaching load.',
+        description: apiErrorMessage(error) || undefined,
+      });
+    }
+  };
+
+  const handleDeleteLoad = async () => {
+    if (!deleteLoadTarget) return;
+    try {
+      await deleteLoad.mutateAsync(deleteLoadTarget.id);
+      toast.addToast({ type: 'success', title: 'Teaching load removed.' });
+    } catch (error) {
+      toast.addToast({
+        type: 'error',
+        title: 'Failed to remove teaching load.',
+        description: apiErrorMessage(error) || undefined,
+      });
+    }
+    setDeleteLoadTarget(null);
   };
 
   const handleToggleModality = async (assignmentId: number, mode: 'sync' | 'async') => {
@@ -115,10 +288,11 @@ export default function DepartmentCreateAssignment() {
         type: 'success',
         title: `Assignment set to ${mode === 'async' ? 'Asynchronous' : 'Synchronous'}.`,
       });
-    } catch {
+    } catch (error) {
       toast.addToast({
         type: 'error',
         title: 'Failed to update delivery modality.',
+        description: apiErrorMessage(error) || undefined,
       });
     }
   };
@@ -164,7 +338,6 @@ export default function DepartmentCreateAssignment() {
     setDeleteTarget(null);
   };
 
-  const currentDept = deptList.find((d) => d.id === effectiveDeptId);
   const canSubmit =
     Boolean(effectiveDeptId) &&
     !isLoadingProfessors &&
@@ -214,34 +387,106 @@ export default function DepartmentCreateAssignment() {
       </div>
 
       <Card>
-        <CardBody className='flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between'>
-          <div className='w-full sm:max-w-xs'>
-            <SelectField
-              id='loads-academic-term'
-              label='Academic term'
-              value={String(effectiveTermId ?? '')}
-              onChange={(event) => {
-                setSelectedTermId(Number(event.target.value) || null);
-                setAutoAssignSummary(null);
-              }}
-              hint='Auto-assignment is scoped to this term.'
-            >
-              {terms.map((term) => (
-                <option key={term.id} value={String(term.id)}>
-                  {term.name}
-                  {term.is_active ? ' (active)' : ''}
-                </option>
-              ))}
-            </SelectField>
+        <CardBody className='space-y-4'>
+          <div className='flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between'>
+            <div className='w-full sm:max-w-xs'>
+              <SelectField
+                id='loads-academic-term'
+                label='Academic term'
+                value={String(effectiveTermId ?? '')}
+                onChange={(event) => {
+                  setSelectedTermId(Number(event.target.value) || null);
+                  setAutoAssignSummary(null);
+                }}
+                hint='Auto-assignment and Registrar submission are scoped to this term.'
+              >
+                {terms.map((term) => (
+                  <option key={term.id} value={String(term.id)}>
+                    {term.name}
+                    {term.is_active ? ' (active)' : ''}
+                  </option>
+                ))}
+              </SelectField>
+            </div>
+            <div className='flex flex-wrap items-center gap-2'>
+              <Button
+                variant='secondary'
+                onClick={openAddLoadModal}
+                disabled={!effectiveTermId || !effectiveDeptId || isLoadLocked}
+                icon={<Plus size={16} aria-hidden='true' />}
+              >
+                Add Teaching Load
+              </Button>
+              <Button
+                onClick={() => setAutoAssignConfirmOpen(true)}
+                disabled={!effectiveTermId || !effectiveDeptId || isLoadLocked}
+                loading={autoAssign.isPending}
+              >
+                <Zap size={16} aria-hidden='true' />
+                Auto-Assign Loads
+              </Button>
+            </div>
           </div>
-          <Button
-            onClick={() => setAutoAssignConfirmOpen(true)}
-            disabled={!effectiveTermId || !effectiveDeptId}
-            loading={autoAssign.isPending}
-          >
-            <Zap size={16} aria-hidden='true' />
-            Auto-Assign Loads
-          </Button>
+
+          <div className='flex flex-col gap-3 rounded-control border border-border bg-surface-secondary px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between'>
+            <div className='flex flex-wrap items-center gap-2'>
+              <span className='text-body-sm font-medium text-text-primary'>
+                Registrar Handoff:
+              </span>
+              <Badge
+                tone={
+                  loadStatus === 'locked'
+                    ? 'danger'
+                    : loadStatus === 'submitted'
+                      ? 'success'
+                      : 'warning'
+                }
+                size='sm'
+              >
+                {loadStatus === 'locked'
+                  ? 'Locked by Registrar'
+                  : loadStatus === 'submitted'
+                    ? 'Submitted to Registrar'
+                    : 'Draft (Editable)'}
+              </Badge>
+              {currentSubmission?.submitted_at && loadStatus !== 'draft' && (
+                <span className='text-caption text-text-tertiary'>
+                  Submitted {new Date(currentSubmission.submitted_at).toLocaleString()}
+                </span>
+              )}
+            </div>
+            <div className='flex flex-wrap items-center gap-2'>
+              {loadStatus === 'draft' && (
+                <Button
+                  size='sm'
+                  onClick={() => handleSubmissionAction('submit')}
+                  disabled={teachingLoads.length === 0 || updateSubmissionStatus.isPending}
+                  loading={updateSubmissionStatus.isPending}
+                  icon={<Send size={14} aria-hidden='true' />}
+                >
+                  Submit to Registrar
+                </Button>
+              )}
+              {loadStatus === 'submitted' && (
+                <Button
+                  size='sm'
+                  variant='secondary'
+                  onClick={() => handleSubmissionAction('reopen')}
+                  disabled={updateSubmissionStatus.isPending}
+                  loading={updateSubmissionStatus.isPending}
+                  icon={<Unlock size={14} aria-hidden='true' />}
+                >
+                  Reopen for Editing
+                </Button>
+              )}
+              {loadStatus === 'locked' && (
+                <span className='inline-flex items-center gap-1 text-caption text-text-secondary'>
+                  <Lock size={13} aria-hidden='true' />
+                  Ask the Registrar to unlock if changes are needed.
+                </span>
+              )}
+            </div>
+          </div>
         </CardBody>
       </Card>
 
@@ -489,7 +734,7 @@ export default function DepartmentCreateAssignment() {
                   <TH>Subject</TH>
                   <TH>Section</TH>
                   <TH>Meetings</TH>
-                  <TH className='text-right'>Modality</TH>
+                  <TH className='text-right'>Actions</TH>
                 </TR>
               </THead>
               <TBody>
@@ -504,15 +749,15 @@ export default function DepartmentCreateAssignment() {
                       <TD>{load.section_name}</TD>
                       <TD className='text-caption text-text-tertiary'>
                         {load.meetings
-                          .map((meeting) => meeting.mode)
+                          .map((meeting) => `${meeting.mode} (${meeting.duration_slots}h)`)
                           .join(' + ') || '—'}
                       </TD>
                       <TD>
-                        <div className='flex justify-end'>
+                        <div className='flex items-center justify-end gap-1.5'>
                           <Button
                             variant='secondary'
                             size='sm'
-                            disabled={updateModality.isPending}
+                            disabled={updateModality.isPending || isLoadLocked}
                             onClick={() =>
                               handleToggleModality(
                                 load.id,
@@ -522,6 +767,30 @@ export default function DepartmentCreateAssignment() {
                           >
                             {isAsync ? 'Set Synchronous' : 'Set Asynchronous'}
                           </Button>
+                          <IconButton
+                            label={`Edit teaching load for ${load.prof_name}`}
+                            variant='ghost'
+                            size='sm'
+                            disabled={isLoadLocked}
+                            onClick={() => openEditLoadModal(load)}
+                          >
+                            <Edit2 size={15} />
+                          </IconButton>
+                          <IconButton
+                            label={`Remove teaching load for ${load.prof_name}`}
+                            variant='ghost'
+                            size='sm'
+                            className='text-text-tertiary hover:text-danger'
+                            disabled={isLoadLocked}
+                            onClick={() =>
+                              setDeleteLoadTarget({
+                                id: load.id,
+                                label: `${load.prof_name} · ${load.subject_label} (${load.section_name})`,
+                              })
+                            }
+                          >
+                            <Trash2 size={15} />
+                          </IconButton>
                         </div>
                       </TD>
                     </TR>
@@ -554,21 +823,44 @@ export default function DepartmentCreateAssignment() {
                     </Badge>
                     <span className='text-caption text-text-tertiary'>
                       {load.meetings
-                        .map((meeting) => meeting.mode)
+                        .map((meeting) => `${meeting.mode} (${meeting.duration_slots}h)`)
                         .join(' + ') || '—'}
                     </span>
                   </div>
-                  <Button
-                    variant='secondary'
-                    size='sm'
-                    className='mt-3 w-full'
-                    disabled={updateModality.isPending}
-                    onClick={() =>
-                      handleToggleModality(load.id, isAsync ? 'sync' : 'async')
-                    }
-                  >
-                    {isAsync ? 'Set Synchronous' : 'Set Asynchronous'}
-                  </Button>
+                  <div className='mt-3 flex flex-wrap gap-2'>
+                    <Button
+                      variant='secondary'
+                      size='sm'
+                      className='flex-1'
+                      disabled={updateModality.isPending || isLoadLocked}
+                      onClick={() =>
+                        handleToggleModality(load.id, isAsync ? 'sync' : 'async')
+                      }
+                    >
+                      {isAsync ? 'Set Synchronous' : 'Set Asynchronous'}
+                    </Button>
+                    <Button
+                      variant='secondary'
+                      size='sm'
+                      disabled={isLoadLocked}
+                      onClick={() => openEditLoadModal(load)}
+                    >
+                      Edit
+                    </Button>
+                    <Button
+                      variant='danger'
+                      size='sm'
+                      disabled={isLoadLocked}
+                      onClick={() =>
+                        setDeleteLoadTarget({
+                          id: load.id,
+                          label: `${load.prof_name} · ${load.subject_label} (${load.section_name})`,
+                        })
+                      }
+                    >
+                      Remove
+                    </Button>
+                  </div>
                 </div>
               );
             })}
@@ -594,6 +886,109 @@ export default function DepartmentCreateAssignment() {
         onConfirm={handleDelete}
         confirmText='Delete'
       />
+
+      <ConfirmDialog
+        isOpen={Boolean(deleteLoadTarget)}
+        onCancel={() => setDeleteLoadTarget(null)}
+        title='Remove teaching load'
+        message={`Remove teaching load ${deleteLoadTarget?.label ?? ''}? This cannot be undone.`}
+        onConfirm={handleDeleteLoad}
+        confirmText='Remove'
+      />
+
+      <Modal
+        open={loadModalOpen}
+        onClose={() => {
+          if (!createLoad.isPending && !updateLoad.isPending) {
+            setLoadModalOpen(false);
+          }
+        }}
+        title={editingLoad ? 'Edit teaching load' : 'Add teaching load'}
+        description={`Assign a ${currentDept?.name ?? 'department'} faculty member to a subject and section.`}
+        size='md'
+        footer={
+          <>
+            <Button
+              variant='secondary'
+              onClick={() => setLoadModalOpen(false)}
+              disabled={createLoad.isPending || updateLoad.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleSaveLoad}
+              loading={createLoad.isPending || updateLoad.isPending}
+            >
+              {editingLoad ? 'Save changes' : 'Add load'}
+            </Button>
+          </>
+        }
+      >
+        <div className='space-y-4'>
+          <SelectField
+            id='load-prof'
+            label='Professor'
+            value={loadProfId}
+            onChange={(e) => setLoadProfId(e.target.value)}
+            required
+          >
+            <option value=''>Select professor…</option>
+            {professors.map((prof) => (
+              <option key={prof.id} value={String(prof.id)}>
+                {prof.full_name} ({prof.username})
+              </option>
+            ))}
+          </SelectField>
+          <SelectField
+            id='load-subject'
+            label='Subject'
+            value={loadSubjectId}
+            onChange={(e) => setLoadSubjectId(e.target.value)}
+            required
+          >
+            <option value=''>Select subject…</option>
+            {subjects.map((subj) => (
+              <option key={subj.id} value={String(subj.id)}>
+                {subj.code} – {subj.title}
+              </option>
+            ))}
+          </SelectField>
+          <SelectField
+            id='load-section'
+            label='Section'
+            value={loadSectionId}
+            onChange={(e) => setLoadSectionId(e.target.value)}
+            required
+          >
+            <option value=''>Select section…</option>
+            {deptSections.map((sec) => (
+              <option key={sec.id} value={String(sec.id)}>
+                {sec.name} (cap {sec.headcount})
+              </option>
+            ))}
+          </SelectField>
+          <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
+            <SelectField
+              id='load-mode'
+              label='Meeting mode'
+              value={loadMode}
+              onChange={(e) => setLoadMode(e.target.value as 'sync' | 'lab')}
+            >
+              <option value='sync'>Synchronous (Lecture)</option>
+              <option value='lab'>Laboratory</option>
+            </SelectField>
+            <TextField
+              id='load-duration'
+              label='Duration (hours)'
+              type='number'
+              min={1}
+              max={6}
+              value={String(loadDuration)}
+              onChange={(e) => setLoadDuration(Math.max(1, Number(e.target.value) || 1))}
+            />
+          </div>
+        </div>
+      </Modal>
     </section>
   );
 }

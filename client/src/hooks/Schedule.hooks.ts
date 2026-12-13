@@ -469,9 +469,93 @@ export function useCreateAssignment() {
         'registrar-course-assignments',
         'schedules',
         'registrar-all-schedules',
+        'department-load-submissions',
       ]) {
         queryClient.invalidateQueries({ queryKey: [key] });
       }
+    },
+  });
+}
+
+export function useUpdateAssignment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      payload,
+    }: {
+      id: number;
+      payload: Partial<{
+        prof: number;
+        subject: number;
+        section: number;
+        term: number;
+        meetings: {
+          order: number;
+          mode: 'sync' | 'lab' | 'async';
+          duration_slots: number;
+        }[];
+      }>;
+    }) => scheduleService.updateAssignment(id, payload),
+    onSuccess: () => {
+      for (const key of [
+        'registrar-all-assignments',
+        'all-assignments',
+        'course-assignments',
+        'registrar-course-assignments',
+        'schedules',
+        'registrar-all-schedules',
+        'department-load-submissions',
+      ]) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    },
+  });
+}
+
+export function useDeleteAssignment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => scheduleService.deleteAssignment(id),
+    onSuccess: () => {
+      for (const key of [
+        'registrar-all-assignments',
+        'all-assignments',
+        'course-assignments',
+        'registrar-course-assignments',
+        'schedules',
+        'registrar-all-schedules',
+        'department-load-submissions',
+      ]) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    },
+  });
+}
+
+export function useDepartmentLoadSubmissions(termId?: number | null) {
+  return useQuery({
+    queryKey: ['department-load-submissions', termId ?? null],
+    queryFn: () => scheduleService.getDepartmentLoadSubmissions(termId),
+  });
+}
+
+export function useUpdateDepartmentLoadSubmissionStatus() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      departmentId,
+      payload,
+    }: {
+      departmentId: number;
+      payload: {
+        term_id?: number | null;
+        action: 'submit' | 'reopen' | 'lock' | 'unlock';
+        notes?: string;
+      };
+    }) => scheduleService.updateDepartmentLoadSubmissionStatus(departmentId, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['department-load-submissions'] });
     },
   });
 }

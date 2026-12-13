@@ -35,10 +35,12 @@ class IsDepartmentHead(BasePermission):
     def has_object_permission(self, request, view, obj):
         if not request.user or not request.user.is_authenticated:
             return False
-        if hasattr(obj, "department"):
+        if hasattr(obj, "department") and obj.department:
             return obj.department.head == request.user
         if hasattr(obj, "professor") and hasattr(obj.professor, "department"):
             return obj.professor.department and obj.professor.department.head == request.user
+        if hasattr(obj, "prof") and hasattr(obj.prof, "department"):
+            return obj.prof.department and obj.prof.department.head == request.user
         return False
 
 

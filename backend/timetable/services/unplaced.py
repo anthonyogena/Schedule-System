@@ -100,6 +100,7 @@ def describe_unplaced(scenario, meeting_ids):
                 "meeting_id": meeting_id,
                 "assignment_id": meeting.assignment_id,
                 "prof_label": meeting.prof_label,
+                "department": meeting.department,
                 "subject_code": code,
                 "subject_name": title,
                 "section_name": meeting.section_name,

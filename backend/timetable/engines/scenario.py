@@ -105,6 +105,8 @@ class Scenario:
         default_factory=lambda: dict(DEFAULT_DAY_RANGES)
     )
     slot_minutes: int = SLOT_MINUTES
+    fixed_meetings: List[Meeting] = field(default_factory=list)
+    fixed_placements: Dict[int, Placement] = field(default_factory=dict)
 
     def __post_init__(self):
         if self.slot_minutes < 1:
@@ -118,7 +120,9 @@ class Scenario:
                 )
 
     def meeting_map(self) -> Dict[int, Meeting]:
-        return {m.meeting_id: m for m in self.meetings}
+        mapping = {m.meeting_id: m for m in self.fixed_meetings}
+        mapping.update({m.meeting_id: m for m in self.meetings})
+        return mapping
 
     def room_map(self) -> Dict[int, RoomRef]:
         return {r.id: r for r in self.rooms}

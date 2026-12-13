@@ -9,12 +9,22 @@ from django.db.models import Q
 from catalog.models import ProfessorSubject, Room
 from users.models import Professors, ProfessorPreference
 
-from .engines.scenario import Availability, Busy, Meeting, RoomRef, Scenario
+from .engines.scenario import Availability, Busy, Meeting, Placement, RoomRef, Scenario
 from .models import AcademicTerm, Assignment, AvailabilityWindow, BusyBlock
+from .services.auto_assign import programs_for_department
 
 
 def _to_minutes(value):
     return value.hour * 60 + value.minute
+
+
+def department_assignment_q(department, prefix=""):
+    """Return a Q matching Assignment rows belonging to a department."""
+    programs = programs_for_department(department.name)
+    query = Q(**{f"{prefix}prof__department_id": department.id})
+    if programs:
+        query |= Q(**{f"{prefix}section__program__in": programs})
+    return query
 
 
 def get_active_term():
@@ -22,13 +32,20 @@ def get_active_term():
     return AcademicTerm.objects.filter(is_active=True).first()
 
 
-def build_scenario(term=None, section_ids=None, assignment_ids=None) -> Scenario:
+def build_scenario(
+    term=None,
+    section_ids=None,
+    assignment_ids=None,
+    department=None,
+    locked_classes=None,
+) -> Scenario:
     """
     Build a scenario for the given term.
     If term is None, uses the active term.
 
     ``section_ids`` / ``assignment_ids`` optionally narrow the scenario to an
-    import batch; both default to ``None`` (all active records in the term).
+    import batch. ``department`` scopes generation to one department while
+    optional ``locked_classes`` preserve other departments' placed slots.
     """
     if term is None:
         term = get_active_term()
@@ -52,13 +69,15 @@ def build_scenario(term=None, section_ids=None, assignment_ids=None) -> Scenario
     meetings = []
     meeting_id = 1
     assignments = Assignment.objects.select_related(
-        "prof__department", "subject", "section"
+        "prof__user", "prof__department", "subject", "section"
     ).prefetch_related("meetings").filter(
         term=term,
         section__is_active=True,
         subject__is_active=True,
         prof__user__is_active=True,
     )
+    if department is not None:
+        assignments = assignments.filter(department_assignment_q(department))
     if section_ids is not None or assignment_ids is not None:
         assignments = assignments.filter(
             Q(section_id__in=section_ids or [])
@@ -66,7 +85,7 @@ def build_scenario(term=None, section_ids=None, assignment_ids=None) -> Scenario
         )
     for assignment in assignments:
         headcount = assignment.section.headcount
-        department = (
+        dept_name = (
             assignment.prof.department.name if assignment.prof.department else ""
         )
         for slot in assignment.meetings.all():
@@ -81,11 +100,48 @@ def build_scenario(term=None, section_ids=None, assignment_ids=None) -> Scenario
                     section_name=assignment.section.name,
                     section_headcount=headcount,
                     duration_slots=slot.duration_slots,
-                    department=department,
+                    department=dept_name,
                     mode=slot.mode,
                 )
             )
             meeting_id += 1
+
+    fixed_meetings = []
+    fixed_placements = {}
+    if locked_classes:
+        for idx, sc in enumerate(locked_classes, start=1):
+            fid = -idx
+            sc_assign = sc.assignment
+            dept_name = (
+                sc_assign.prof.department.name if sc_assign.prof.department else ""
+            )
+            fixed_meetings.append(
+                Meeting(
+                    meeting_id=fid,
+                    assignment_id=sc.assignment_id,
+                    prof_id=sc_assign.prof_id,
+                    prof_label=str(sc_assign.prof),
+                    subject_label=str(sc_assign.subject),
+                    section_id=sc_assign.section_id,
+                    section_name=sc_assign.section.name,
+                    section_headcount=sc_assign.section.headcount,
+                    duration_slots=sc.duration_slots,
+                    department=dept_name,
+                    mode=sc.mode or "",
+                )
+            )
+            fixed_placements[fid] = Placement(
+                meeting_id=fid,
+                day=sc.day,
+                start=_to_minutes(sc.start_time),
+                room_id=sc.room_id,
+            )
+
+    prof_ids = (
+        set(Assignment.objects.filter(term=term).values_list("prof_id", flat=True))
+        | {m.prof_id for m in meetings}
+        | {m.prof_id for m in fixed_meetings}
+    )
 
     availability = [
         Availability(
@@ -95,7 +151,7 @@ def build_scenario(term=None, section_ids=None, assignment_ids=None) -> Scenario
             end=_to_minutes(window.end_time),
             is_preferred=window.is_preferred,
         )
-        for window in AvailabilityWindow.objects.filter(prof__assignments__term=term).distinct()
+        for window in AvailabilityWindow.objects.filter(prof_id__in=prof_ids)
     ]
 
     busy = [
@@ -105,15 +161,12 @@ def build_scenario(term=None, section_ids=None, assignment_ids=None) -> Scenario
             start=_to_minutes(block.start_time),
             end=_to_minutes(block.end_time),
         )
-        for block in BusyBlock.objects.filter(prof__assignments__term=term).distinct()
+        for block in BusyBlock.objects.filter(prof_id__in=prof_ids)
     ]
 
-    prof_daily_hours = {
-        prof.pk: prof.max_daily_hours for prof in Professors.objects.filter(assignments__term=term).distinct()
-    }
-    prof_max_consecutive = {
-        prof.pk: prof.max_consecutive for prof in Professors.objects.filter(assignments__term=term).distinct()
-    }
+    profs_qs = Professors.objects.filter(pk__in=prof_ids)
+    prof_daily_hours = {prof.pk: prof.max_daily_hours for prof in profs_qs}
+    prof_max_consecutive = {prof.pk: prof.max_consecutive for prof in profs_qs}
 
     return Scenario(
         rooms=rooms,
@@ -122,6 +175,8 @@ def build_scenario(term=None, section_ids=None, assignment_ids=None) -> Scenario
         busy=busy,
         prof_daily_hours=prof_daily_hours,
         prof_max_consecutive=prof_max_consecutive,
+        fixed_meetings=fixed_meetings,
+        fixed_placements=fixed_placements,
     )
 
 

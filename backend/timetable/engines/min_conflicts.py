@@ -47,7 +47,7 @@ def _initial_assignment(
             continue
         if time.monotonic() >= deadline:
             break
-        slots = legal_time_slots(scenario, meeting, {})
+        slots = legal_time_slots(scenario, meeting, scenario.fixed_placements)
         if not slots:
             continue
         day, start = rng.choice(slots)
@@ -67,6 +67,8 @@ def _conflicted_meetings(scenario: Scenario, placed: Dict[int, Placement]) -> li
     meeting_map = scenario.meeting_map()
     conflicted = set()
     for meeting_id in placed:
+        if meeting_id in scenario.fixed_placements:
+            continue
         meeting = meeting_map[meeting_id]
         placement = placed[meeting_id]
         remaining = {k: v for k, v in placed.items() if k != meeting_id}
@@ -141,8 +143,10 @@ def min_conflicts(
     # Guarantee hard constraints: a meeting that cannot avoid a prof/section/
     # room clash, consecutive-hour breach or daily-cap breach stays unplaced
     # instead of being written with violations.
-    kept: Dict[int, Placement] = {}
+    kept: Dict[int, Placement] = dict(scenario.fixed_placements)
     for meeting_id in sorted(placed):
+        if meeting_id in scenario.fixed_placements:
+            continue
         meeting = meeting_map[meeting_id]
         placement = placed[meeting_id]
         if meeting_violation_count(

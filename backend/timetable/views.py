@@ -6,9 +6,10 @@ from drf_spectacular.utils import (
     extend_schema_view,
     inline_serializer,
 )
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone as dj_timezone
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -28,9 +29,13 @@ from rest_framework.permissions import IsAuthenticated
 from .engines import ALGORITHMS, run
 from .models import (
     AcademicTerm, Assignment, AuditLog, AvailabilityWindow, BusyBlock,
-    ConflictResolution, GlobalSettings, MeetingSlot, ScheduledClass, ScheduleRun
+    ConflictResolution, DepartmentLoadSubmission, GlobalSettings, MeetingSlot, ScheduledClass, ScheduleRun
 )
-from .scenario_builder import build_scenario, build_scenario_from_published_preferences
+from .scenario_builder import (
+    build_scenario,
+    build_scenario_from_published_preferences,
+    department_assignment_q,
+)
 from .services.auto_assign import auto_assign_professors, programs_for_department
 from .services.feasibility import check_feasibility
 from .services.unplaced import (
@@ -76,6 +81,57 @@ def _filter_classes_by_department(queryset, raw_department_id):
     )
 
 
+def _ensure_department_loads_editable(department, term):
+    """Block Department Head edits when their teaching load is submitted or locked."""
+    if department is None or term is None:
+        return
+    submission = DepartmentLoadSubmission.objects.filter(
+        department=department, term=term
+    ).first()
+    if submission is None:
+        return
+    if submission.status == DepartmentLoadSubmission.Status.SUBMITTED:
+        raise ValidationError(
+            {
+                "detail": (
+                    f"{department.name}'s teaching load is submitted to the Registrar. "
+                    "Reopen it for editing before making changes."
+                )
+            }
+        )
+    if submission.status == DepartmentLoadSubmission.Status.LOCKED:
+        raise ValidationError(
+            {
+                "detail": (
+                    f"{department.name}'s teaching load is locked by the Registrar. "
+                    "Ask the Registrar to unlock it before making changes."
+                )
+            }
+        )
+
+
+def _validate_dept_head_assignment(user, prof, section, term):
+    """Ensure a Department Head only mutates assignments inside their own department."""
+    headed = Department.objects.filter(head=user).first()
+    if headed is None:
+        raise PermissionDenied("Only department heads can manage department assignments.")
+    if prof.department_id != headed.id:
+        raise ValidationError(
+            {"prof": f"You can only assign professors from {headed.name}."}
+        )
+    programs = programs_for_department(headed.name)
+    if programs and section.program and section.program.upper() not in programs:
+        raise ValidationError(
+            {
+                "section": (
+                    f"Section '{section.name}' does not belong to {headed.name}."
+                )
+            }
+        )
+    _ensure_department_loads_editable(headed, term)
+    return headed
+
+
 @extend_schema_view(
     list=extend_schema(tags=["timetable"]),
     retrieve=extend_schema(tags=["timetable"]),
@@ -87,6 +143,11 @@ def _filter_classes_by_department(queryset, raw_department_id):
 class AssignmentViewSet(viewsets.ModelViewSet):
     serializer_class = AssignmentSerializer
     permission_classes = [IsRegistrarOrReadOnly]
+
+    def get_permissions(self):
+        if self.action in {"create", "update", "partial_update", "destroy", "modality"}:
+            return [(IsRegistrar | IsDepartmentHead)()]
+        return [IsAuthenticated()]
 
     def get_queryset(self):
         qs = Assignment.objects.select_related("prof", "subject", "section").all()
@@ -129,6 +190,67 @@ class AssignmentViewSet(viewsets.ModelViewSet):
                 )
         return qs
 
+    def perform_create(self, serializer):
+        prof = serializer.validated_data["prof"]
+        section = serializer.validated_data["section"]
+        term = (
+            serializer.validated_data.get("term")
+            or section.term
+            or AcademicTerm.objects.filter(is_active=True).first()
+        )
+        if not self.request.user.is_staff:
+            _validate_dept_head_assignment(self.request.user, prof, section, term)
+        try:
+            serializer.save(term=term)
+        except IntegrityError:
+            raise ValidationError(
+                {
+                    "detail": (
+                        "That professor already teaches this subject for that section "
+                        "in this term."
+                    )
+                }
+            )
+
+    def perform_update(self, serializer):
+        instance = serializer.instance
+        prof = serializer.validated_data.get("prof", instance.prof)
+        section = serializer.validated_data.get("section", instance.section)
+        term = (
+            serializer.validated_data.get("term", instance.term)
+            or section.term
+            or AcademicTerm.objects.filter(is_active=True).first()
+        )
+        if not self.request.user.is_staff:
+            _validate_dept_head_assignment(self.request.user, prof, section, term)
+        try:
+            serializer.save(term=term)
+        except IntegrityError:
+            raise ValidationError(
+                {
+                    "detail": (
+                        "That professor already teaches this subject for that section "
+                        "in this term."
+                    )
+                }
+            )
+
+    def perform_destroy(self, instance):
+        if not self.request.user.is_staff:
+            _validate_dept_head_assignment(
+                self.request.user, instance.prof, instance.section, instance.term
+            )
+            if ScheduledClass.objects.filter(assignment=instance).exists():
+                raise ValidationError(
+                    {
+                        "detail": (
+                            "Cannot remove a teaching load that already has placed classes "
+                            "in a schedule run. Regenerate or clear the schedule first."
+                        )
+                    }
+                )
+        instance.delete()
+
     @action(
         detail=True,
         methods=["patch"],
@@ -154,6 +276,7 @@ class AssignmentViewSet(viewsets.ModelViewSet):
                     "Department heads can only edit their own department's "
                     "assignments."
                 )
+            _ensure_department_loads_editable(department, assignment.term)
         mode = str(request.data.get("mode") or "").strip().lower()
         if mode not in {"sync", "async"}:
             raise ValidationError(
@@ -347,6 +470,9 @@ class AutoAssignView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        if not request.user.is_staff and department is not None:
+            _ensure_department_loads_editable(department, term)
+
         replace_auto = request.data.get("replace_auto", False)
         if isinstance(replace_auto, str):
             replace_auto = replace_auto.strip().lower() in {
@@ -367,6 +493,188 @@ class AutoAssignView(APIView):
                 "department_id": department.id if department else None,
                 **stats,
             },
+            status=status.HTTP_200_OK,
+        )
+
+
+class DepartmentLoadSubmissionListView(APIView):
+    """Per-department teaching load submission readiness for an academic term."""
+
+    permission_classes = [IsRegistrar | IsDepartmentHead]
+
+    def _serialize_row(self, department, term, submission):
+        count = (
+            Assignment.objects.filter(term=term)
+            .filter(department_assignment_q(department))
+            .count()
+            if term is not None
+            else 0
+        )
+        return {
+            "department_id": department.id,
+            "department_name": department.name,
+            "term_id": term.id if term is not None else None,
+            "status": (
+                submission.status
+                if submission is not None
+                else DepartmentLoadSubmission.Status.DRAFT
+            ),
+            "assignment_count": count,
+            "submitted_by_name": (
+                submission.submitted_by.get_full_name()
+                or submission.submitted_by.username
+                if submission and submission.submitted_by
+                else None
+            ),
+            "submitted_at": (
+                submission.submitted_at if submission else None
+            ),
+            "locked_by_name": (
+                submission.locked_by.get_full_name()
+                or submission.locked_by.username
+                if submission and submission.locked_by
+                else None
+            ),
+            "locked_at": submission.locked_at if submission else None,
+            "notes": submission.notes if submission else "",
+        }
+
+    def get(self, request):
+        term = AcademicTerm.objects.filter(is_active=True).first()
+        term_id = request.query_params.get("term")
+        if term_id:
+            try:
+                term = AcademicTerm.objects.get(pk=int(term_id))
+            except (AcademicTerm.DoesNotExist, ValueError, TypeError):
+                return Response(
+                    {"error": f"Academic term {term_id} not found."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        if request.user.is_staff:
+            departments = Department.objects.all()
+        else:
+            departments = Department.objects.filter(head=request.user)
+        existing = (
+            {
+                sub.department_id: sub
+                for sub in DepartmentLoadSubmission.objects.filter(term=term)
+                .select_related("submitted_by", "locked_by")
+            }
+            if term is not None
+            else {}
+        )
+        return Response(
+            [
+                self._serialize_row(dept, term, existing.get(dept.id))
+                for dept in departments
+            ]
+        )
+
+
+class DepartmentLoadSubmissionActionView(APIView):
+    """Submit, reopen, lock, or unlock a department's teaching load for a term."""
+
+    permission_classes = [IsRegistrar | IsDepartmentHead]
+
+    def post(self, request, department_id):
+        department = get_object_or_404(Department, pk=department_id)
+        if not request.user.is_staff and department.head_id != request.user.id:
+            return Response(
+                {"error": "You can only update your own department's submission."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        term = AcademicTerm.objects.filter(is_active=True).first()
+        term_id = request.data.get("term_id")
+        if term_id:
+            try:
+                term = AcademicTerm.objects.get(pk=int(term_id))
+            except (AcademicTerm.DoesNotExist, ValueError, TypeError):
+                return Response(
+                    {"error": f"Academic term {term_id} not found."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        elif term is None:
+            return Response(
+                {"error": "No active academic term found."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        action = str(request.data.get("action") or "").strip().lower()
+        notes = str(request.data.get("notes") or "").strip()
+        if action not in {"submit", "reopen", "lock", "unlock"}:
+            return Response(
+                {"error": "action must be one of: submit, reopen, lock, unlock."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if action in {"lock", "unlock"} and not request.user.is_staff:
+            return Response(
+                {"error": "Only the Registrar can lock or unlock department loads."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        submission, _ = DepartmentLoadSubmission.objects.get_or_create(
+            department=department,
+            term=term,
+        )
+        now = dj_timezone.now()
+        if action == "submit":
+            if submission.status == DepartmentLoadSubmission.Status.LOCKED:
+                return Response(
+                    {"error": "Teaching load is already locked by the Registrar."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            has_loads = (
+                Assignment.objects.filter(term=term)
+                .filter(department_assignment_q(department))
+                .exists()
+            )
+            if not has_loads:
+                return Response(
+                    {
+                        "error": (
+                            f"{department.name} has no teaching loads in {term} yet. "
+                            "Assign or auto-assign loads before submitting."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            submission.status = DepartmentLoadSubmission.Status.SUBMITTED
+            submission.submitted_by = request.user
+            submission.submitted_at = now
+        elif action == "reopen":
+            if (
+                submission.status == DepartmentLoadSubmission.Status.LOCKED
+                and not request.user.is_staff
+            ):
+                return Response(
+                    {
+                        "error": (
+                            "Cannot reopen a locked teaching load. Ask the Registrar "
+                            "to unlock it first."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            submission.status = DepartmentLoadSubmission.Status.DRAFT
+            submission.locked_by = None
+            submission.locked_at = None
+        elif action == "lock":
+            submission.status = DepartmentLoadSubmission.Status.LOCKED
+            submission.locked_by = request.user
+            submission.locked_at = now
+        elif action == "unlock":
+            submission.status = DepartmentLoadSubmission.Status.DRAFT
+            submission.locked_by = None
+            submission.locked_at = None
+
+        if notes:
+            submission.notes = notes
+        submission.save()
+        return Response(
+            DepartmentLoadSubmissionListView()._serialize_row(
+                department, term, submission
+            ),
             status=status.HTTP_200_OK,
         )
 
@@ -437,7 +745,7 @@ class FeasibilityView(APIView):
     },
 )
 class ScheduleGenerateView(APIView):
-    permission_classes = [IsRegistrar]
+    permission_classes = [IsRegistrar | IsDepartmentHead]
 
     def post(self, request):
         algorithm = request.data.get("algorithm")
@@ -477,6 +785,37 @@ class ScheduleGenerateView(APIView):
                 {"error": "No active academic term found. Please set a term as active."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        department = None
+        raw_department = request.data.get("department_id")
+        if request.user.is_staff:
+            if raw_department not in (None, ""):
+                try:
+                    department = Department.objects.get(pk=int(raw_department))
+                except (Department.DoesNotExist, ValueError, TypeError):
+                    return Response(
+                        {"error": f"Department {raw_department} not found."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+        else:
+            department = Department.objects.filter(head=request.user).first()
+            if department is None:
+                return Response(
+                    {"error": "Only department heads can scope schedule generation."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            if raw_department not in (None, "") and str(department.pk) != str(
+                raw_department
+            ):
+                return Response(
+                    {
+                        "error": (
+                            "Department heads can only generate schedules for their "
+                            "own department."
+                        )
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
 
         auto_assign = request.data.get("auto_assign", True)
         if isinstance(auto_assign, str):
@@ -536,7 +875,7 @@ class ScheduleGenerateView(APIView):
                 )
 
         # Feasibility pre-check
-        feasibility = check_feasibility(term)
+        feasibility = check_feasibility(term, department=department)
         if not feasibility["feasible"] and not force:
             return Response(
                 {
@@ -548,53 +887,109 @@ class ScheduleGenerateView(APIView):
 
         auto_stats = None
         if auto_assign:
+            if not request.user.is_staff and department is not None:
+                _ensure_department_loads_editable(department, term)
             auto_stats = auto_assign_professors(
                 term,
                 replace_auto=replace_auto,
+                department=department,
                 section_ids=scope["section_ids"] if scope else None,
                 subject_ids=scope["subject_ids"] if scope else None,
             )
+
+        base_run = None
+        other_classes = []
+        dept_class_q = None
+        if department is not None:
+            dept_class_q = department_assignment_q(department, prefix="assignment__")
+            base_run = ScheduleRun.objects.filter(term=term).order_by("-created_at").first()
+            if base_run is not None:
+                other_classes = list(
+                    base_run.classes.select_related(
+                        "assignment__prof__department",
+                        "assignment__subject",
+                        "assignment__section",
+                        "room",
+                    ).exclude(dept_class_q)
+                )
 
         scenario = build_scenario(
             term=term,
             section_ids=scope["section_ids"] if scope else None,
             assignment_ids=scope["assignment_ids"] if scope else None,
+            department=department,
+            locked_classes=other_classes,
         )
         result = run(algorithm, scenario, time_limit_s=time_limit)
         unplaced_details = describe_unplaced(scenario, result.unplaced)
 
         with transaction.atomic():
-            run_obj = ScheduleRun.objects.create(
-                algorithm=algorithm,
-                status=(
-                    ScheduleRun.Status.FEASIBLE
-                    if result.feasible
-                    else ScheduleRun.Status.INFEASIBLE
-                ),
-                runtime_ms=result.runtime_ms,
-                soft_score=result.soft_score,
-                breakdown=result.breakdown,
-                created_by=request.user,
-                term=term,
-                import_batch=batch,
-                unplaced=unplaced_details,
-            )
-
-            ScheduledClass.objects.bulk_create(
-                [
-                    ScheduledClass(
-                        run=run_obj,
-                        assignment_id=pc.assignment_id,
-                        room_id=pc.room_id,
-                        day=pc.day,
-                        start_time=dtime(pc.start // 60, pc.start % 60),
-                        duration_slots=pc.duration_slots,
-                        mode=pc.mode or None,
-                        term=term,
-                    )
-                    for pc in result.classes
+            if department is not None and base_run is not None:
+                dept_assignment_ids = set(
+                    Assignment.objects.filter(term=term)
+                    .filter(department_assignment_q(department))
+                    .values_list("id", flat=True)
+                )
+                base_run.classes.filter(dept_class_q).delete()
+                ScheduledClass.objects.bulk_create(
+                    [
+                        ScheduledClass(
+                            run=base_run,
+                            assignment_id=pc.assignment_id,
+                            room_id=pc.room_id,
+                            day=pc.day,
+                            start_time=dtime(pc.start // 60, pc.start % 60),
+                            duration_slots=pc.duration_slots,
+                            mode=pc.mode or None,
+                            term=term,
+                        )
+                        for pc in result.classes
+                    ]
+                )
+                preserved_unplaced = [
+                    entry
+                    for entry in (base_run.unplaced or [])
+                    if entry.get("department") != department.name
+                    and int(entry.get("assignment_id") or 0) not in dept_assignment_ids
                 ]
-            )
+                base_run.unplaced = preserved_unplaced + unplaced_details
+                base_run.algorithm = algorithm
+                base_run.runtime_ms = result.runtime_ms
+                base_run.save(update_fields=["unplaced", "algorithm", "runtime_ms"])
+                refresh_run_state(base_run)
+                run_obj = base_run
+            else:
+                run_obj = ScheduleRun.objects.create(
+                    algorithm=algorithm,
+                    status=(
+                        ScheduleRun.Status.FEASIBLE
+                        if result.feasible
+                        else ScheduleRun.Status.INFEASIBLE
+                    ),
+                    runtime_ms=result.runtime_ms,
+                    soft_score=result.soft_score,
+                    breakdown=result.breakdown,
+                    created_by=request.user,
+                    term=term,
+                    import_batch=batch,
+                    unplaced=unplaced_details,
+                )
+
+                ScheduledClass.objects.bulk_create(
+                    [
+                        ScheduledClass(
+                            run=run_obj,
+                            assignment_id=pc.assignment_id,
+                            room_id=pc.room_id,
+                            day=pc.day,
+                            start_time=dtime(pc.start // 60, pc.start % 60),
+                            duration_slots=pc.duration_slots,
+                            mode=pc.mode or None,
+                            term=term,
+                        )
+                        for pc in result.classes
+                    ]
+                )
 
         payload = {
             "run_id": run_obj.id,
@@ -610,6 +1005,11 @@ class ScheduleGenerateView(APIView):
             "import_batch_id": batch.id if batch else None,
             "import_batch_filename": batch.filename if batch else "",
         }
+        if department is not None:
+            payload["department_id"] = department.id
+            payload["department_name"] = department.name
+            payload["preserved_other_classes"] = len(other_classes)
+            payload["merged_into_existing_run"] = base_run is not None
         if auto_stats is not None:
             payload["auto_assign"] = auto_stats
 

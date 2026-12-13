@@ -13,12 +13,16 @@ import {
   FileSpreadsheet,
   History,
   Loader2,
+  Lock,
   RotateCcw,
   Sparkles,
+  Unlock,
   UploadCloud,
   X,
 } from 'lucide-react';
 import {
+  useDepartmentLoadSubmissions,
+  useDepartments,
   useImportBatches,
   useImportCommit,
   useImportPreview,
@@ -26,6 +30,7 @@ import {
   useRollbackImportBatch,
   useRunConflicts,
   useTerms,
+  useUpdateDepartmentLoadSubmissionStatus,
 } from '../../hooks/Schedule.hooks';
 import {
   useGenerateSchedule,
@@ -59,6 +64,7 @@ import {
   TR,
 } from '../../components/ui';
 import { cn } from '../../lib/cn';
+import { apiErrorMessage } from '../../services/http';
 import { ResolveUnplacedModal } from '../../components/registrar/ResolveUnplacedModal';
 import {
   rememberImportBatch,
@@ -257,6 +263,8 @@ export default function RegistrarScheduleManagementPage() {
   const generateSchedule = useGenerateSchedule();
   const publishRun = usePublishRun();
   const { data: terms } = useTerms();
+  const { data: departments } = useDepartments();
+  const updateLoadSubmission = useUpdateDepartmentLoadSubmissionStatus();
   const queryClient = useQueryClient();
   const { data: me } = useMe();
   const toast = useToast();
@@ -311,9 +319,15 @@ export default function RegistrarScheduleManagementPage() {
   >('greedy');
   const [timeLimitS, setTimeLimitS] = useState<number | null>(30);
   const [selectedTermId, setSelectedTermId] = useState<number | null>(null);
+  const [selectedDepartmentId, setSelectedDepartmentId] = useState<number | null>(null);
   const [selectedImportBatchId, setSelectedImportBatchId] = useState<
     number | null
   >(null);
+
+  const activeGenerateTermId =
+    selectedTermId ?? (terms ?? []).find((t) => t.is_active)?.id ?? null;
+  const { data: loadSubmissions, isLoading: loadSubmissionsLoading } =
+    useDepartmentLoadSubmissions(activeGenerateTermId);
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [generateAutoAssign, setGenerateAutoAssign] = useState(true);
@@ -581,6 +595,9 @@ export default function RegistrarScheduleManagementPage() {
         ? { time_limit_s: timeLimitS }
         : {}),
       ...(effectiveTermId !== null ? { term_id: effectiveTermId } : {}),
+      ...(selectedDepartmentId !== null
+        ? { department_id: selectedDepartmentId }
+        : {}),
       ...(selectedImportBatchId !== null
         ? { import_batch_id: selectedImportBatchId }
         : {}),
@@ -614,6 +631,34 @@ export default function RegistrarScheduleManagementPage() {
         },
       }
     );
+  };
+
+  const handleToggleDepartmentLock = async (
+    departmentId: number,
+    departmentName: string,
+    currentlyLocked: boolean
+  ) => {
+    try {
+      await updateLoadSubmission.mutateAsync({
+        departmentId,
+        payload: {
+          term_id: activeGenerateTermId,
+          action: currentlyLocked ? 'unlock' : 'lock',
+        },
+      });
+      toast.addToast({
+        type: 'success',
+        title: currentlyLocked
+          ? `${departmentName} unlocked for editing`
+          : `${departmentName} teaching load locked`,
+      });
+    } catch (error) {
+      toast.addToast({
+        type: 'error',
+        title: 'Could not update department lock status',
+        description: apiErrorMessage(error) || undefined,
+      });
+    }
   };
 
   if (isGenerating) {
@@ -1563,6 +1608,106 @@ export default function RegistrarScheduleManagementPage() {
       <Card>
         <CardHeader>
           <div>
+            <CardTitle>Department load readiness</CardTitle>
+            <p className='mt-1 text-body-sm text-text-secondary'>
+              Track teaching load submissions from Department Heads and lock
+              ready departments before final campus generation.
+            </p>
+          </div>
+        </CardHeader>
+        <CardBody>
+          {loadSubmissionsLoading ? (
+            <p className='text-body-sm text-text-secondary'>
+              Loading department readiness…
+            </p>
+          ) : (loadSubmissions ?? []).length === 0 ? (
+            <p className='text-body-sm text-text-secondary'>
+              No departments found for the selected term.
+            </p>
+          ) : (
+            <TableContainer>
+              <Table aria-label='Department teaching load readiness'>
+                <THead>
+                  <TR>
+                    <TH>Department</TH>
+                    <TH>Loads</TH>
+                    <TH>Status</TH>
+                    <TH>Submitted</TH>
+                    <TH className='text-right'>Action</TH>
+                  </TR>
+                </THead>
+                <TBody>
+                  {(loadSubmissions ?? []).map((row) => {
+                    const isLocked = row.status === 'locked';
+                    return (
+                      <TR key={row.department_id}>
+                        <TD className='font-medium text-text-primary'>
+                          {row.department_name}
+                        </TD>
+                        <TD className='text-text-secondary'>
+                          {row.assignment_count}
+                        </TD>
+                        <TD>
+                          <Badge
+                            tone={
+                              isLocked
+                                ? 'danger'
+                                : row.status === 'submitted'
+                                  ? 'success'
+                                  : 'warning'
+                            }
+                            size='sm'
+                          >
+                            {isLocked
+                              ? 'Locked'
+                              : row.status === 'submitted'
+                                ? 'Submitted'
+                                : 'Draft'}
+                          </Badge>
+                        </TD>
+                        <TD className='text-caption text-text-tertiary'>
+                          {row.submitted_at
+                            ? `${row.submitted_by_name ?? 'Head'} · ${new Date(
+                                row.submitted_at
+                              ).toLocaleDateString()}`
+                            : 'Not yet submitted'}
+                        </TD>
+                        <TD className='text-right'>
+                          <Button
+                            size='sm'
+                            variant='secondary'
+                            disabled={updateLoadSubmission.isPending}
+                            icon={
+                              isLocked ? (
+                                <Unlock size={14} aria-hidden='true' />
+                              ) : (
+                                <Lock size={14} aria-hidden='true' />
+                              )
+                            }
+                            onClick={() =>
+                              handleToggleDepartmentLock(
+                                row.department_id,
+                                row.department_name,
+                                isLocked
+                              )
+                            }
+                          >
+                            {isLocked ? 'Unlock' : 'Lock'}
+                          </Button>
+                        </TD>
+                      </TR>
+                    );
+                  })}
+                </TBody>
+              </Table>
+            </TableContainer>
+          )}
+        </CardBody>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <div>
             <CardTitle>Generate schedule</CardTitle>
             <p className='mt-1 text-body-sm text-text-secondary'>
               Run the scheduling engine for all assignments in the active term,
@@ -1626,6 +1771,25 @@ export default function RegistrarScheduleManagementPage() {
             </SelectField>
 
             <SelectField
+              id='schedule-department'
+              label='Department scope'
+              containerClassName='basis-[calc(50%-0.5rem)] min-w-0 sm:flex-1 sm:basis-0'
+              value={selectedDepartmentId ?? ''}
+              onChange={(event) =>
+                setSelectedDepartmentId(
+                  event.target.value ? Number(event.target.value) : null
+                )
+              }
+            >
+              <option value=''>All departments (full campus)</option>
+              {(departments ?? []).map((dept) => (
+                <option key={dept.id} value={dept.id}>
+                  {dept.name}
+                </option>
+              ))}
+            </SelectField>
+
+            <SelectField
               id='schedule-import-batch'
               label='Dataset / imported file'
               containerClassName='basis-[calc(50%-0.5rem)] min-w-0 sm:flex-1 sm:basis-0'
@@ -1677,6 +1841,8 @@ export default function RegistrarScheduleManagementPage() {
               <span className='block text-caption text-text-tertiary'>
                 Creates assignments from published preferences before
                 generation. Existing manual assignments are preserved.
+                {selectedDepartmentId !== null &&
+                  ' Generating one department locks and preserves other departments’ placed classes in the active run.'}
               </span>
             </span>
           </label>

@@ -22,7 +22,7 @@ def greedy(scenario: Scenario, time_limit_s: float = 30.0) -> Dict[int, Placemen
         if time.monotonic() >= deadline:
             break
         initial_counts[meeting.meeting_id] = len(
-            legal_time_slots(scenario, meeting, {})
+            legal_time_slots(scenario, meeting, scenario.fixed_placements)
         )
 
     fallback = len(scenario.meetings) + 1
@@ -31,7 +31,7 @@ def greedy(scenario: Scenario, time_limit_s: float = 30.0) -> Dict[int, Placemen
         key=lambda m: (initial_counts.get(m.meeting_id, fallback), -m.duration_slots),
     )
 
-    placed: Dict[int, Placement] = {}
+    placed: Dict[int, Placement] = dict(scenario.fixed_placements)
     for meeting in ordered:
         if time.monotonic() >= deadline:
             break

@@ -421,6 +421,7 @@ export interface GenerateSchedulePayload {
   term_id?: number;
   auto_assign?: boolean;
   import_batch_id?: number | null;
+  department_id?: number | null;
 }
 
 export interface UnplacedMeeting {
@@ -486,6 +487,23 @@ export interface GenerateScheduleResponse {
   auto_assign?: AutoAssignResult;
   import_batch_id?: number | null;
   import_batch_filename?: string;
+  department_id?: number | null;
+  department_name?: string;
+  preserved_other_classes?: number;
+  merged_into_existing_run?: boolean;
+}
+
+export interface DepartmentLoadSubmission {
+  department_id: number;
+  department_name: string;
+  term_id: number | null;
+  status: 'draft' | 'submitted' | 'locked';
+  assignment_count: number;
+  submitted_by_name: string | null;
+  submitted_at: string | null;
+  locked_by_name: string | null;
+  locked_at: string | null;
+  notes: string;
 }
 
 export interface ScheduledClass {
@@ -510,6 +528,7 @@ export interface CreateAssignmentPayload {
   course: number;
   section: number;
   type: 'sync' | 'lab' | 'async';
+  duration_slots?: number;
 }
 
 export interface ProfessorAssignment {
