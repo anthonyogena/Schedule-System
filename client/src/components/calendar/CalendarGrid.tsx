@@ -20,7 +20,7 @@ export function CalendarGrid({ classes, viewBySection }: CalendarGridProps) {
 
   return (
     <div className='w-full overflow-x-auto overflow-y-auto visible-scrollbar max-h-[calc(100vh-24rem)]'>
-      <div className='w-full'>
+      <div className='w-full min-w-[680px]'>
         <div
           className='grid w-full gap-px rounded-card border border-border bg-surface'
           style={{

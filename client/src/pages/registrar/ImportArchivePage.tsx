@@ -33,6 +33,7 @@ import {
   clearRecentImportBatch,
   recentImportBatchId,
 } from '../../services/recentImport';
+import { DesktopRecommendedBanner } from '../../components/shared/DesktopRecommendedBanner';
 import type { ImportBatch } from '../../types/Types';
 
 function batchName(batch: ImportBatch) {
@@ -101,10 +102,15 @@ export default function ImportArchivePage() {
   const rows = batches ?? [];
 
   return (
-    <section className='w-full max-w-7xl px-6 py-6'>
+    <section className='w-full max-w-7xl px-0 py-0 md:px-6 md:py-6'>
       <PageHeader
         title='Import Archive'
         description='Every committed spreadsheet import. Roll one back, or delete old log records.'
+      />
+
+      <DesktopRecommendedBanner
+        storageKey='desktop-banner-import-archive'
+        className='mt-4'
       />
 
       <Card className='mt-6'>

@@ -477,7 +477,7 @@ export default function RegistrarTimetablePage() {
               icon={<Trash2 size={16} aria-hidden='true' />}
               onClick={() => setClearConfirmOpen(true)}
               disabled={totalClasses === 0}
-              className='max-sm:h-9 max-sm:px-3 max-sm:text-body-sm'
+              className='hidden md:inline-flex'
             >
               Clear all
             </Button>

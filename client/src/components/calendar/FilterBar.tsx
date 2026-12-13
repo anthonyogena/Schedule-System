@@ -77,13 +77,13 @@ export function FilterBar({
           type='button'
           onClick={() => setShowMore((value) => !value)}
           aria-expanded={showMore}
-          className='flex h-9 sm:h-10 w-full items-center justify-center whitespace-nowrap rounded-lg border border-border bg-surface px-3 text-xs text-text-secondary transition hover:bg-surface-secondary sm:hidden'
+          className='flex h-9 sm:h-10 w-full items-center justify-center whitespace-nowrap rounded-lg border border-border bg-surface px-3 text-xs text-text-secondary transition hover:bg-surface-secondary md:hidden'
         >
           {showMore ? 'Hide filters' : 'More filters'}
         </button>
         <div
           className={`flex flex-col gap-2 z-50 ${
-            showMore ? '' : 'hidden sm:flex'
+            showMore ? '' : 'hidden md:flex'
           }`}
         >
           <label className='text-xs font-medium text-text-tertiary uppercase tracking-wide'>
@@ -102,7 +102,7 @@ export function FilterBar({
         </div>
         <div
           className={`flex flex-col gap-2 z-50 ${
-            showMore ? '' : 'hidden sm:flex'
+            showMore ? '' : 'hidden md:flex'
           }`}
         >
           <label className='text-xs font-medium text-text-tertiary uppercase tracking-wide'>
@@ -121,7 +121,7 @@ export function FilterBar({
         </div>
         <div
           className={`flex flex-col gap-2 z-50 ${
-            showMore ? '' : 'hidden sm:flex'
+            showMore ? '' : 'hidden md:flex'
           }`}
         >
           <label className='text-xs font-medium text-text-tertiary uppercase tracking-wide'>

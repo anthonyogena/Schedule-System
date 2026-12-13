@@ -39,6 +39,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { useMe } from '../../hooks/useAuth';
 import { useToast } from '../../hooks/useToast';
+import { DesktopRecommendedBanner } from '../../components/shared/DesktopRecommendedBanner';
 import {
   Alert,
   Badge,
@@ -778,6 +779,8 @@ export default function RegistrarScheduleManagementPage() {
         title='Schedule management'
         description='Import academic data and generate schedules for the active term.'
       />
+
+      <DesktopRecommendedBanner storageKey='desktop-banner-schedule-mgmt' />
 
       {importResult && (
         <Alert

@@ -16,45 +16,95 @@ export function ClassList({ classes }: ClassListProps) {
   const DAY_LABELS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
   return (
-    <div className='rounded-card border border-border bg-surface overflow-x-auto'>
-      <table className='w-full text-xs'>
-        <thead className='sticky top-0 z-10 bg-surface border-b border-border'>
-          <tr className='text-left text-[10px] text-text-secondary uppercase'>
-            <th className='px-2 py-2 sm:px-3'>Day</th>
-            <th className='px-2 py-2 sm:px-3'>Time</th>
-            <th className='px-2 py-2 sm:px-3'>Course</th>
-            <th className='hidden px-2 py-2 sm:table-cell sm:px-3'>Section</th>
-            <th className='hidden px-2 py-2 sm:table-cell sm:px-3'>Professor</th>
-            <th className='hidden px-2 py-2 sm:table-cell sm:px-3'>Room</th>
-            <th className='px-2 py-2 sm:px-3'>Mode</th>
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((cls: PublicClass) => (
-            <tr key={cls.id} className='border-b border-border-light hover:bg-surface-secondary'>
-              <td className='px-2 py-2 text-text-secondary sm:px-3'>{DAY_LABELS[cls.day]}</td>
-              <td className='px-2 py-2 text-text-secondary sm:px-3'>
-                {formatCompactTime(cls.start_time, cls.end_time)}
-              </td>
-              <td className='max-w-[120px] truncate px-2 py-2 text-text-primary sm:px-3'>
-                {cls.subject.code} - {cls.subject.title}
-              </td>
-              <td className='hidden px-2 py-2 text-text-secondary truncate sm:table-cell sm:px-3'>
-                {cls.section.name}
-              </td>
-              <td className='hidden px-2 py-2 text-text-secondary truncate sm:table-cell sm:px-3'>
-                {cls.professor.name}
-              </td>
-              <td className='hidden px-2 py-2 text-text-secondary truncate sm:table-cell sm:px-3'>
-                {cls.room?.name ?? 'Unassigned'}
-              </td>
-              <td className='px-2 py-2 sm:px-3'>
-                <ModeBadge mode={cls.mode_display} />
-              </td>
+    <>
+      <div className='hidden rounded-card border border-border bg-surface overflow-x-auto md:block'>
+        <table className='w-full text-xs'>
+          <thead className='sticky top-0 z-10 bg-surface border-b border-border'>
+            <tr className='text-left text-[10px] text-text-secondary uppercase'>
+              <th className='px-2 py-2 sm:px-3'>Day</th>
+              <th className='px-2 py-2 sm:px-3'>Time</th>
+              <th className='px-2 py-2 sm:px-3'>Course</th>
+              <th className='hidden px-2 py-2 sm:table-cell sm:px-3'>Section</th>
+              <th className='hidden px-2 py-2 sm:table-cell sm:px-3'>Professor</th>
+              <th className='hidden px-2 py-2 sm:table-cell sm:px-3'>Room</th>
+              <th className='px-2 py-2 sm:px-3'>Mode</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {sorted.map((cls: PublicClass) => (
+              <tr key={cls.id} className='border-b border-border-light hover:bg-surface-secondary'>
+                <td className='px-2 py-2 text-text-secondary sm:px-3'>{DAY_LABELS[cls.day]}</td>
+                <td className='px-2 py-2 text-text-secondary sm:px-3'>
+                  {formatCompactTime(cls.start_time, cls.end_time)}
+                </td>
+                <td className='max-w-[120px] truncate px-2 py-2 text-text-primary sm:px-3'>
+                  {cls.subject.code} - {cls.subject.title}
+                </td>
+                <td className='hidden px-2 py-2 text-text-secondary truncate sm:table-cell sm:px-3'>
+                  {cls.section.name}
+                </td>
+                <td className='hidden px-2 py-2 text-text-secondary truncate sm:table-cell sm:px-3'>
+                  {cls.professor.name}
+                </td>
+                <td className='hidden px-2 py-2 text-text-secondary truncate sm:table-cell sm:px-3'>
+                  {cls.room?.name ?? 'Unassigned'}
+                </td>
+                <td className='px-2 py-2 sm:px-3'>
+                  <ModeBadge mode={cls.mode_display} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <ul className='space-y-2.5 md:hidden'>
+        {sorted.map((cls: PublicClass) => (
+          <li
+            key={cls.id}
+            className='rounded-card border border-border bg-surface p-3.5'
+          >
+            <div className='flex items-start justify-between gap-2'>
+              <div className='min-w-0'>
+                <p className='text-body-sm font-semibold text-text-primary'>
+                  {cls.subject.code}
+                </p>
+                <p className='line-clamp-2 text-caption text-text-secondary'>
+                  {cls.subject.title}
+                </p>
+              </div>
+              <ModeBadge mode={cls.mode_display} />
+            </div>
+
+            <dl className='mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 border-t border-border-light pt-2.5 text-caption'>
+              <div>
+                <dt className='text-text-tertiary'>Day</dt>
+                <dd className='text-text-primary'>{DAY_LABELS[cls.day]}</dd>
+              </div>
+              <div>
+                <dt className='text-text-tertiary'>Time</dt>
+                <dd className='text-text-primary'>
+                  {formatCompactTime(cls.start_time, cls.end_time)}
+                </dd>
+              </div>
+              <div>
+                <dt className='text-text-tertiary'>Section</dt>
+                <dd className='text-text-primary'>{cls.section.name}</dd>
+              </div>
+              <div>
+                <dt className='text-text-tertiary'>Room</dt>
+                <dd className='text-text-primary'>
+                  {cls.room?.name ?? 'Online / Asynchronous'}
+                </dd>
+              </div>
+              <div className='col-span-2'>
+                <dt className='text-text-tertiary'>Professor</dt>
+                <dd className='text-text-primary'>{cls.professor.name}</dd>
+              </div>
+            </dl>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }

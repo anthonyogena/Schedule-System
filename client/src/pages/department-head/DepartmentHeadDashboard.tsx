@@ -301,68 +301,119 @@ function ModalityPanel({
             description='Add professor–subject qualifications in the Faculty Assignments tab to configure delivery modality.'
           />
         ) : (
-          <TableContainer className='rounded-none border-0'>
-            <Table aria-label='Sync and async delivery modality'>
-              <THead>
-                <TR>
-                  <TH>Professor</TH>
-                  <TH>Subject</TH>
-                  <TH>Room impact</TH>
-                  <TH className='w-72'>Delivery modality</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {assignments.map((assignment) => {
-                  const modality = getEffectiveModality(assignment);
-                  const isAsync = modality === 'asynchronous';
-                  const isPending = Boolean(pendingIds[assignment.id]);
-
-                  return (
-                    <TR key={assignment.id}>
-                      <TD className='font-medium'>
-                        {assignment.professor_name}
-                      </TD>
-                      <TD>
-                        <div className='font-medium text-text-primary'>
-                          {assignment.subject_code}
-                        </div>
-                        <div className='text-caption text-text-tertiary'>
-                          {assignment.subject_title}
-                        </div>
-                      </TD>
-                      <TD>
-                        <Badge tone={isAsync ? 'neutral' : 'success'} size='sm'>
-                          {isAsync
-                            ? 'No room (Online)'
-                            : 'Room required'}
-                        </Badge>
-                      </TD>
-                      <TD>
-                        <Select
-                          aria-label={`Modality for ${assignment.professor_name} ${assignment.subject_code}`}
-                          value={modality}
-                          disabled={isPending}
-                          onValueChange={(value) =>
-                            handleModalityChange(
-                              assignment,
-                              value as 'synchronous' | 'asynchronous'
-                            )
-                          }
-                        >
-                          <option value='synchronous'>
-                            Synchronous (On-Campus)
-                          </option>
-                          <option value='asynchronous'>
-                            Asynchronous (Online / No Room)
-                          </option>
-                        </Select>
-                      </TD>
+          <>
+            <div className='hidden md:block'>
+              <TableContainer className='rounded-none border-0'>
+                <Table aria-label='Sync and async delivery modality'>
+                  <THead>
+                    <TR>
+                      <TH>Professor</TH>
+                      <TH>Subject</TH>
+                      <TH>Room impact</TH>
+                      <TH className='w-72'>Delivery modality</TH>
                     </TR>
-                  );
-                })}
-              </TBody>
-            </Table>
-          </TableContainer>
+                  </THead>
+                  <TBody>
+                    {assignments.map((assignment) => {
+                      const modality = getEffectiveModality(assignment);
+                      const isAsync = modality === 'asynchronous';
+                      const isPending = Boolean(pendingIds[assignment.id]);
+
+                      return (
+                        <TR key={assignment.id}>
+                          <TD className='font-medium'>
+                            {assignment.professor_name}
+                          </TD>
+                          <TD>
+                            <div className='font-medium text-text-primary'>
+                              {assignment.subject_code}
+                            </div>
+                            <div className='text-caption text-text-tertiary'>
+                              {assignment.subject_title}
+                            </div>
+                          </TD>
+                          <TD>
+                            <Badge tone={isAsync ? 'neutral' : 'success'} size='sm'>
+                              {isAsync
+                                ? 'No room (Online)'
+                                : 'Room required'}
+                            </Badge>
+                          </TD>
+                          <TD>
+                            <Select
+                              aria-label={`Modality for ${assignment.professor_name} ${assignment.subject_code}`}
+                              value={modality}
+                              disabled={isPending}
+                              onValueChange={(value) =>
+                                handleModalityChange(
+                                  assignment,
+                                  value as 'synchronous' | 'asynchronous'
+                                )
+                              }
+                            >
+                              <option value='synchronous'>
+                                Synchronous (On-Campus)
+                              </option>
+                              <option value='asynchronous'>
+                                Asynchronous (Online / No Room)
+                              </option>
+                            </Select>
+                          </TD>
+                        </TR>
+                      );
+                    })}
+                  </TBody>
+                </Table>
+              </TableContainer>
+            </div>
+
+            <div className='space-y-3 p-3 md:hidden'>
+              {assignments.map((assignment) => {
+                const modality = getEffectiveModality(assignment);
+                const isAsync = modality === 'asynchronous';
+                const isPending = Boolean(pendingIds[assignment.id]);
+
+                return (
+                  <div
+                    key={assignment.id}
+                    className='space-y-2.5 rounded-control border border-border bg-surface p-3'
+                  >
+                    <div className='flex items-start justify-between gap-2'>
+                      <div className='min-w-0'>
+                        <p className='truncate text-body-sm font-medium text-text-primary'>
+                          {assignment.professor_name}
+                        </p>
+                        <p className='truncate text-caption text-text-secondary'>
+                          {assignment.subject_code} · {assignment.subject_title}
+                        </p>
+                      </div>
+                      <Badge tone={isAsync ? 'neutral' : 'success'} size='sm'>
+                        {isAsync ? 'No room (Online)' : 'Room required'}
+                      </Badge>
+                    </div>
+                    <Select
+                      aria-label={`Modality for ${assignment.professor_name} ${assignment.subject_code}`}
+                      value={modality}
+                      disabled={isPending}
+                      onValueChange={(value) =>
+                        handleModalityChange(
+                          assignment,
+                          value as 'synchronous' | 'asynchronous'
+                        )
+                      }
+                    >
+                      <option value='synchronous'>
+                        Synchronous (On-Campus)
+                      </option>
+                      <option value='asynchronous'>
+                        Asynchronous (Online / No Room)
+                      </option>
+                    </Select>
+                  </div>
+                );
+              })}
+            </div>
+          </>
         )}
       </Card>
     </div>
@@ -422,59 +473,108 @@ function PublishedSummaryPanel({
             description='Published professor preferences will appear here once reviewed and approved.'
           />
         ) : (
-          <TableContainer className='rounded-none border-0'>
-            <Table aria-label='Published department preferences'>
-              <THead>
-                <TR>
-                  <TH>Professor</TH>
-                  <TH>Subject / Section</TH>
-                  <TH>Meetings</TH>
-                  <TH>Total hours</TH>
-                  <TH>Published</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {publishedItems.map((item) => {
-                  const pref = item.preference;
-                  return (
-                    <TR key={pref.id}>
-                      <TD className='font-medium'>{pref.professor_name}</TD>
-                      <TD>
-                        <div className='font-medium text-text-primary'>
-                          {pref.subject_code} · {pref.subject_title}
-                        </div>
-                        <div className='text-caption text-text-tertiary'>
-                          {pref.section_name || 'Subject preference (no section)'}
-                        </div>
-                      </TD>
-                      <TD>
-                        {pref.meetings.length === 0 ? (
-                          <span className='text-caption text-text-tertiary'>
-                            Subject preference only
-                          </span>
-                        ) : (
-                          <div className='flex flex-wrap gap-1'>
-                            {pref.meetings.map((meeting, index) => (
-                              <Badge key={index} tone='neutral' size='sm'>
-                                {MODE_LABEL[meeting.mode] ?? meeting.mode} ·{' '}
-                                {meeting.duration_slots}h
-                              </Badge>
-                            ))}
-                          </div>
-                        )}
-                      </TD>
-                      <TD className='font-medium'>{pref.total_duration}h</TD>
-                      <TD className='text-caption text-text-secondary'>
-                        {pref.published_at
-                          ? new Date(pref.published_at).toLocaleDateString()
-                          : '—'}
-                      </TD>
+          <>
+            <div className='hidden md:block'>
+              <TableContainer className='rounded-none border-0'>
+                <Table aria-label='Published department preferences'>
+                  <THead>
+                    <TR>
+                      <TH>Professor</TH>
+                      <TH>Subject / Section</TH>
+                      <TH>Meetings</TH>
+                      <TH>Total hours</TH>
+                      <TH>Published</TH>
                     </TR>
-                  );
-                })}
-              </TBody>
-            </Table>
-          </TableContainer>
+                  </THead>
+                  <TBody>
+                    {publishedItems.map((item) => {
+                      const pref = item.preference;
+                      return (
+                        <TR key={pref.id}>
+                          <TD className='font-medium'>{pref.professor_name}</TD>
+                          <TD>
+                            <div className='font-medium text-text-primary'>
+                              {pref.subject_code} · {pref.subject_title}
+                            </div>
+                            <div className='text-caption text-text-tertiary'>
+                              {pref.section_name || 'Subject preference (no section)'}
+                            </div>
+                          </TD>
+                          <TD>
+                            {pref.meetings.length === 0 ? (
+                              <span className='text-caption text-text-tertiary'>
+                                Subject preference only
+                              </span>
+                            ) : (
+                              <div className='flex flex-wrap gap-1'>
+                                {pref.meetings.map((meeting, index) => (
+                                  <Badge key={index} tone='neutral' size='sm'>
+                                    {MODE_LABEL[meeting.mode] ?? meeting.mode} ·{' '}
+                                    {meeting.duration_slots}h
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
+                          </TD>
+                          <TD className='font-medium'>{pref.total_duration}h</TD>
+                          <TD className='text-caption text-text-secondary'>
+                            {pref.published_at
+                              ? new Date(pref.published_at).toLocaleDateString()
+                              : '—'}
+                          </TD>
+                        </TR>
+                      );
+                    })}
+                  </TBody>
+                </Table>
+              </TableContainer>
+            </div>
+
+            <div className='space-y-3 p-3 md:hidden'>
+              {publishedItems.map((item) => {
+                const pref = item.preference;
+                return (
+                  <div
+                    key={pref.id}
+                    className='space-y-2 rounded-control border border-border bg-surface p-3'
+                  >
+                    <div className='flex items-start justify-between gap-2'>
+                      <div className='min-w-0'>
+                        <p className='truncate text-body-sm font-medium text-text-primary'>
+                          {pref.professor_name}
+                        </p>
+                        <p className='truncate text-caption text-text-secondary'>
+                          {pref.subject_code} · {pref.subject_title}
+                        </p>
+                        <p className='truncate text-caption text-text-tertiary'>
+                          {pref.section_name || 'Subject preference (no section)'}
+                        </p>
+                      </div>
+                      <Badge tone='success' size='sm'>
+                        {pref.total_duration}h
+                      </Badge>
+                    </div>
+                    {pref.meetings.length > 0 && (
+                      <div className='flex flex-wrap gap-1'>
+                        {pref.meetings.map((meeting, index) => (
+                          <Badge key={index} tone='neutral' size='sm'>
+                            {MODE_LABEL[meeting.mode] ?? meeting.mode} ·{' '}
+                            {meeting.duration_slots}h
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                    <p className='text-caption text-text-tertiary'>
+                      Published:{' '}
+                      {pref.published_at
+                        ? new Date(pref.published_at).toLocaleDateString()
+                        : '—'}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </>
         )}
       </Card>
     </div>

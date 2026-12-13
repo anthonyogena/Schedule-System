@@ -38,6 +38,7 @@ import {
 } from '../../hooks/Schedule.hooks';
 import { SlideOverDrawer } from '../../components/shared/SlideOverDrawer';
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog';
+import { DesktopRecommendedBanner } from '../../components/shared/DesktopRecommendedBanner';
 import { Button, PasswordInput } from '../../components/ui';
 import { useToast } from '../../hooks/useToast';
 import { scheduleService } from '../../services/Schedule.service';
@@ -707,7 +708,7 @@ export default function RegistrarMasterDataPage() {
   const isActive = (t: Tab) => tab === t;
 
   return (
-    <section className='w-full max-w-7xl px-6 py-6'>
+    <section className='w-full max-w-7xl px-0 py-0 md:px-6 md:py-6'>
       <div className='flex flex-col gap-3 mb-6 sm:flex-row sm:items-center sm:justify-between'>
         <div>
           <h1 className='text-h2 text-text-primary'>
@@ -718,7 +719,7 @@ export default function RegistrarMasterDataPage() {
             curriculum and academic terms.
           </p>
         </div>
-        <div className='flex flex-wrap gap-2'>
+        <div className='flex flex-nowrap gap-2 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible md:pb-0'>
           {[
             'Departments',
             'Professors',
@@ -744,7 +745,12 @@ export default function RegistrarMasterDataPage() {
         </div>
       </div>
 
-      <div className='rounded-card border border-border bg-surface p-6'>
+      <DesktopRecommendedBanner
+        storageKey='desktop-banner-master-data'
+        className='mb-4'
+      />
+
+      <div className='rounded-card border border-border bg-surface p-3 md:p-6'>
         <div className='mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
           <div className='flex w-full flex-col gap-2 sm:flex-row sm:items-center'>
             <div className='relative w-full sm:max-w-xs'>
