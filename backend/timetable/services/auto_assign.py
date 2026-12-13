@@ -442,6 +442,7 @@ def auto_assign_professors(
         SectionSubject.objects.filter(
             Q(section__term=term) | Q(section__term__isnull=True),
             Q(term=term) | Q(term__isnull=True),
+            is_active=True,
             section__is_active=True,
             subject__is_active=True,
         )

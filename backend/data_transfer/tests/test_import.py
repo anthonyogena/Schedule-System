@@ -2504,3 +2504,73 @@ class ImportBatchScopeTests(TestCase):
             batch.scoped_ids(),
             {"section_ids": set(), "subject_ids": set(), "assignment_ids": set()},
         )
+
+
+class SubjectPrerequisitesImportTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create_user(
+            username="prereqreg", email="prereqreg@example.com", password="pass12345", is_staff=True
+        )
+        self.dept = Department.objects.create(name="CS Prereq")
+
+    def _xlsx_file(self, subjects_rows, filename="prereqs.xlsx"):
+        from openpyxl import Workbook
+
+        wb = Workbook()
+        ws_d = wb.active
+        ws_d.title = "Departments"
+        ws_d.append(["id", "name"])
+        ws_r = wb.create_sheet("Rooms")
+        ws_r.append(["id", "name", "capacity"])
+        ws_s = wb.create_sheet("Subjects")
+        ws_s.append(["id", "code", "title", "units", "description", "prerequisites"])
+        for row in subjects_rows:
+            ws_s.append(row)
+        ws_sec = wb.create_sheet("Sections")
+        ws_sec.append(["id", "name", "headcount"])
+        ws_p = wb.create_sheet("Professors")
+        ws_p.append(["id", "email", "department_name"])
+        buf = BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        buf.name = filename
+        return buf
+
+    def test_import_subject_description_and_forward_prerequisites_and_rollback(self):
+        existing = Subject.objects.create(code="CS 101", title="Intro", units=3)
+        raw = self._xlsx_file([
+            # Forward reference: CS 201 appears before CS 102 in workbook
+            [None, "CS 201", "Algorithms", 3, "Algorithm analysis.", "CS 101, CS 102"],
+            [None, "CS 102", "Data Structures", 3, "Linear & tree structures.", "CS 101"],
+            [existing.pk, "CS 101", "Intro Updated", 3, "Updated intro.", ""],
+        ], filename="prereqs.xlsx")
+        parsed = processor.parse_file(raw)
+        preview = processor.validate_all(parsed)
+        self.assertTrue(preview.valid, preview.errors)
+
+        commit = processor.commit(preview.preview_token, submitted_by=self.user)
+        self.assertTrue(commit.committed, commit.errors)
+
+        cs201 = Subject.objects.get(code="CS 201")
+        cs102 = Subject.objects.get(code="CS 102")
+        self.assertEqual(cs201.description, "Algorithm analysis.")
+        self.assertEqual(set(cs201.prerequisites.values_list("code", flat=True)), {"CS 101", "CS 102"})
+        self.assertEqual(set(cs102.prerequisites.values_list("code", flat=True)), {"CS 101"})
+
+        batch = ImportBatch.objects.get(pk=commit.batch_id)
+        processor.rollback(batch)
+        self.assertFalse(Subject.objects.filter(code="CS 201").exists())
+        existing.refresh_from_db()
+        self.assertEqual(existing.title, "Intro")
+
+    def test_unknown_or_self_prerequisite_fails_preview_clearly(self):
+        raw = self._xlsx_file([
+            [None, "CS 301", "OS", 3, "Operating systems", "CS 301, NOPE 999"],
+        ], filename="bad_prereqs.xlsx")
+        parsed = processor.parse_file(raw)
+        preview = processor.validate_all(parsed)
+        self.assertFalse(preview.valid)
+        messages = [e.message for e in preview.errors if e.field == "prerequisites"]
+        self.assertTrue(any("cannot list itself" in m for m in messages), messages)
+        self.assertTrue(any("Unknown prerequisite subject code 'NOPE 999'" in m for m in messages), messages)

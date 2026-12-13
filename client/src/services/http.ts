@@ -115,25 +115,37 @@ export async function apiFetch(
   return response;
 }
 
+async function parseErrorDetail(response: Response): Promise<string> {
+  let detail = `HTTP ${response.status}`;
+  try {
+    const body = await response.json();
+    if (Array.isArray(body)) {
+      detail = body.map((item) => String(item)).join(', ') || detail;
+    } else {
+      detail = body.detail || body.error || JSON.stringify(body);
+    }
+  } catch {
+    // ignore parse errors; use status text
+    detail = response.statusText || detail;
+  }
+  return detail;
+}
+
 // Convenience: parse JSON body, throwing a descriptive error on non-ok.
 export async function apiJson<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
   const response = await apiFetch(input, init);
   if (!response.ok) {
-    let detail = `HTTP ${response.status}`;
-    try {
-      const body = await response.json();
-      if (Array.isArray(body)) {
-        detail = body.map((item) => String(item)).join(', ') || detail;
-      } else {
-        detail = body.detail || body.error || JSON.stringify(body);
-      }
-    } catch {
-      // ignore parse errors; use status text
-      detail = response.statusText || detail;
-    }
-    throw new Error(detail);
+    throw new Error(await parseErrorDetail(response));
   }
   return (await response.json()) as T;
+}
+
+// Convenience: execute a mutating request (e.g. DELETE) and throw backend error messages on non-ok.
+export async function apiVoid(input: RequestInfo | URL, init?: RequestInit): Promise<void> {
+  const response = await apiFetch(input, init);
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response));
+  }
 }
 
 // Convenience: fetch a blob (for file exports).

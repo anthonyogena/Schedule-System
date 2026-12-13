@@ -132,6 +132,7 @@ export interface Room {
   building: string;
   room_type: string;
   room_type_display?: string;
+  is_active?: boolean;
 }
 
 export interface Department {
@@ -163,6 +164,7 @@ export interface SectionSubject {
   subject_code: string;
   subject_title: string;
   term: number | null;
+  is_active?: boolean;
 }
 
 export interface AutoAssignResult {
@@ -213,10 +215,18 @@ export interface AcademicTerm {
   created_at: string;
 }
 
+export interface CoursePrerequisite {
+  id: number;
+  code: string;
+  title: string;
+}
+
 export interface Course {
   id: number;
   code: string;
   title: string;
+  description?: string;
+  prerequisites?: CoursePrerequisite[];
   units: string;
   lec_hours: number;
   lab_hours: number;

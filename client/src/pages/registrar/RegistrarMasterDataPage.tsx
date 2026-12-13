@@ -33,6 +33,7 @@ import {
   useDeleteTerm,
   useSectionSubjects,
   useCreateSectionSubject,
+  useUpdateSectionSubject,
   useDeleteSectionSubject,
 } from '../../hooks/Schedule.hooks';
 import { SlideOverDrawer } from '../../components/shared/SlideOverDrawer';
@@ -43,6 +44,7 @@ import { scheduleService } from '../../services/Schedule.service';
 import { apiErrorMessage } from '../../services/http';
 import type {
   Course,
+  CoursePrerequisite,
   Department,
   Room,
   Section,
@@ -132,9 +134,12 @@ export default function RegistrarMasterDataPage() {
   const tab: Tab = tabFromSlug(tabParam) ?? 'Professors';
 
   const selectTab = (next: Tab) => {
+    setStatusFilter('all');
     setSearchParams({ tab: TAB_SLUGS[next] });
   };
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [selectedPrereqIds, setSelectedPrereqIds] = useState<number[]>([]);
   const [drawer, setDrawer] = useState<{
     open: boolean;
     mode: 'add' | 'edit';
@@ -157,11 +162,11 @@ export default function RegistrarMasterDataPage() {
 
   const departments = useDepartments();
   const teachers = useTeachers({ includeAll: true });
-  const rooms = useRooms();
+  const rooms = useRooms({ includeInactive: true });
   const courses = useCourses({ includeInactive: true });
   const sections = useSections({ includeInactive: true });
   const terms = useTerms();
-  const sectionSubjects = useSectionSubjects();
+  const sectionSubjects = useSectionSubjects({ includeInactive: true });
 
   const createDepartment = useCreateDepartment();
   const updateDepartment = useUpdateDepartment();
@@ -182,6 +187,7 @@ export default function RegistrarMasterDataPage() {
   const activateTerm = useActivateTerm();
   const deleteTerm = useDeleteTerm();
   const createCurriculum = useCreateSectionSubject();
+  const updateCurriculum = useUpdateSectionSubject();
   const deleteCurriculum = useDeleteSectionSubject();
 
   // ---------- derived data ----------
@@ -193,6 +199,26 @@ export default function RegistrarMasterDataPage() {
   const termList = terms.data ?? [];
   const curriculumList = sectionSubjects.data ?? [];
 
+  const matchesStatus = (isActive?: boolean) => {
+    if (statusFilter === 'active') return isActive !== false;
+    if (statusFilter === 'inactive') return isActive === false;
+    return true;
+  };
+  const hasStatusFilter = [
+    'Professors',
+    'Rooms',
+    'Subjects',
+    'Sections',
+    'Curriculum',
+  ].includes(tab);
+  const statusLabel = (rowTab: Tab, active?: boolean) => {
+    const isRowActive = active !== false;
+    if (rowTab === 'Subjects' || rowTab === 'Sections' || rowTab === 'Curriculum') {
+      return isRowActive ? 'Active / Offered' : 'Inactive / Not Offered';
+    }
+    return isRowActive ? 'Active' : 'Inactive';
+  };
+
   const rows = (
     tab === 'Departments'
       ? deptList.filter((department) =>
@@ -201,32 +227,41 @@ export default function RegistrarMasterDataPage() {
             .includes(search.toLowerCase())
         )
       : tab === 'Professors'
-        ? profList.filter((p) =>
-            (p.full_name || p.username || '')
-              .toLowerCase()
-              .includes(search.toLowerCase())
+        ? profList.filter(
+            (p) =>
+              matchesStatus(p.is_active) &&
+              (p.full_name || p.username || '')
+                .toLowerCase()
+                .includes(search.toLowerCase())
           )
         : tab === 'Rooms'
-          ? roomList.filter((r) =>
-              (r.name || '').toLowerCase().includes(search.toLowerCase())
+          ? roomList.filter(
+              (r) =>
+                matchesStatus(r.is_active) &&
+                (r.name || '').toLowerCase().includes(search.toLowerCase())
             )
           : tab === 'Subjects'
             ? courseList.filter(
                 (c) =>
-                  (c.code || '')
+                  matchesStatus(c.is_active) &&
+                  ((c.code || '')
                     .toLowerCase()
                     .includes(search.toLowerCase()) ||
-                  (c.title || '').toLowerCase().includes(search.toLowerCase())
+                    (c.title || '').toLowerCase().includes(search.toLowerCase()))
               )
             : tab === 'Sections'
-              ? sectionList.filter((s) =>
-                  (s.name || '').toLowerCase().includes(search.toLowerCase())
+              ? sectionList.filter(
+                  (s) =>
+                    matchesStatus(s.is_active) &&
+                    (s.name || '').toLowerCase().includes(search.toLowerCase())
                 )
               : tab === 'Curriculum'
-                ? curriculumList.filter((c) =>
-                    `${c.section_name} ${c.subject_code} ${c.subject_title}`
-                      .toLowerCase()
-                      .includes(search.toLowerCase())
+                ? curriculumList.filter(
+                    (c) =>
+                      matchesStatus(c.is_active) &&
+                      `${c.section_name} ${c.subject_code} ${c.subject_title}`
+                        .toLowerCase()
+                        .includes(search.toLowerCase())
                   )
                 : termList.filter((t) =>
                     (t.name || '').toLowerCase().includes(search.toLowerCase())
@@ -276,16 +311,21 @@ export default function RegistrarMasterDataPage() {
           ['Type', String(row.room_type_display ?? row.room_type ?? '—')],
           ['Department', String(row.department_name ?? '—')],
           ['Building', String(row.building ?? '—')],
+          ['Status', statusLabel('Rooms', row.is_active as boolean | undefined)],
         ];
-      case 'Subjects':
+      case 'Subjects': {
+        const prereqs = (row.prerequisites as CoursePrerequisite[] | undefined) ?? [];
         return [
           ['Title', String(row.title ?? '—')],
+          ['Description', String(row.description || '—')],
+          ['Prerequisites', prereqs.length ? prereqs.map((p) => p.code).join(', ') : '—'],
           ['Units', String(row.units ?? '—')],
           ['Semester', String(row.semester_display ?? row.semester ?? 'Any')],
           ['Lec hours', String(row.lec_hours ?? '—')],
           ['Lab hours', String(row.lab_hours ?? '—')],
-          ['Status', row.is_active === false ? 'Inactive' : 'Active'],
+          ['Status', statusLabel('Subjects', row.is_active as boolean | undefined)],
         ];
+      }
       case 'Sections':
         return [
           ['Headcount', String(row.headcount ?? '—')],
@@ -296,7 +336,7 @@ export default function RegistrarMasterDataPage() {
             termList.find((term) => term.id === Number(row.term))?.name ??
               String(row.term ?? '—'),
           ],
-          ['Status', row.is_active === false ? 'Inactive' : 'Active'],
+          ['Status', statusLabel('Sections', row.is_active as boolean | undefined)],
         ];
       case 'Curriculum':
         return [
@@ -310,6 +350,7 @@ export default function RegistrarMasterDataPage() {
             termList.find((term) => term.id === Number(row.term))?.name ??
               'All terms',
           ],
+          ['Status', statusLabel('Curriculum', row.is_active as boolean | undefined)],
         ];
       default:
         return [
@@ -324,10 +365,13 @@ export default function RegistrarMasterDataPage() {
 
   // ---------- handlers ----------
   const openAdd = () => {
+    setSelectedPrereqIds([]);
     setDrawer({ open: true, mode: 'add', tab, item: null });
   };
 
   const openEdit = (item: Record<string, unknown>) => {
+    const prereqs = (item.prerequisites as CoursePrerequisite[] | undefined) ?? [];
+    setSelectedPrereqIds(prereqs.map((p) => p.id));
     setDrawer({ open: true, mode: 'edit', tab, item });
   };
 
@@ -418,6 +462,8 @@ export default function RegistrarMasterDataPage() {
         const subjectPayload = {
           code: String(payload.code ?? ''),
           title: String(payload.title ?? ''),
+          description: String(payload.description ?? '').trim(),
+          prerequisite_ids: selectedPrereqIds,
           units: Number(payload.units),
           lec_hours: Number(payload.lec_hours),
           lab_hours: Number(payload.lab_hours),
@@ -528,17 +574,18 @@ export default function RegistrarMasterDataPage() {
         type: 'success',
         title: `${deleteTarget.label} deleted.`,
       });
-    } catch {
+    } catch (error) {
       toast.addToast({
         type: 'error',
         title: `Failed to delete ${deleteTarget.label}.`,
+        description: apiErrorMessage(error) || undefined,
       });
     }
     setDeleteTarget(null);
   };
 
   const handleToggleActive = async (
-    target: 'Professors' | 'Subjects' | 'Sections',
+    target: 'Professors' | 'Rooms' | 'Subjects' | 'Sections' | 'Curriculum',
     row: Record<string, unknown>
   ) => {
     const id = Number(row.id);
@@ -549,27 +596,38 @@ export default function RegistrarMasterDataPage() {
           id,
           payload: { is_active: nextActive },
         });
+      } else if (target === 'Rooms') {
+        await updateRoom.mutateAsync({
+          id,
+          payload: { is_active: nextActive },
+        });
       } else if (target === 'Subjects') {
         await updateSubject.mutateAsync({
           id,
           payload: { is_active: nextActive },
         });
-      } else {
+      } else if (target === 'Sections') {
         await updateSection.mutateAsync({
+          id,
+          payload: { is_active: nextActive },
+        });
+      } else {
+        await updateCurriculum.mutateAsync({
           id,
           payload: { is_active: nextActive },
         });
       }
       toast.addToast({
         type: 'success',
-        title: `${target.slice(0, -1)} ${
+        title: `${tabNoun(target)} ${
           nextActive ? 'activated' : 'deactivated'
         }.`,
       });
-    } catch {
+    } catch (error) {
       toast.addToast({
         type: 'error',
-        title: `Failed to update ${target.slice(0, -1).toLowerCase()}.`,
+        title: `Failed to update ${tabNoun(target).toLowerCase()}.`,
+        description: apiErrorMessage(error) || undefined,
       });
     }
   };
@@ -581,10 +639,11 @@ export default function RegistrarMasterDataPage() {
         type: 'success',
         title: `${name} is now the active term.`,
       });
-    } catch {
+    } catch (error) {
       toast.addToast({
         type: 'error',
         title: 'Failed to activate academic term.',
+        description: apiErrorMessage(error) || undefined,
       });
     }
   };
@@ -687,20 +746,44 @@ export default function RegistrarMasterDataPage() {
 
       <div className='rounded-card border border-border bg-surface p-6'>
         <div className='mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
-          <div className='relative w-full sm:max-w-xs'>
-            <Search size={16} className='pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-text-tertiary' />
-            <input
-              type='text'
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={`Search ${tab.toLowerCase()}…`}
-              className='h-11 w-full rounded-control border border-border-control bg-surface pl-10 pr-4 text-body text-text-primary outline-none transition focus:border-apple-green-400 focus:ring-2 focus:ring-apple-green-100'
-            />
+          <div className='flex w-full flex-col gap-2 sm:flex-row sm:items-center'>
+            <div className='relative w-full sm:max-w-xs'>
+              <Search size={16} className='pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-text-tertiary' />
+              <input
+                type='text'
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={`Search ${tab.toLowerCase()}…`}
+                className='h-11 w-full rounded-control border border-border-control bg-surface pl-10 pr-4 text-body text-text-primary outline-none transition focus:border-apple-green-400 focus:ring-2 focus:ring-apple-green-100'
+              />
+            </div>
+            {hasStatusFilter && (
+              <select
+                aria-label='Filter by status'
+                value={statusFilter}
+                onChange={(e) =>
+                  setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')
+                }
+                className='h-11 rounded-control border border-border-control bg-surface px-3 text-body text-text-primary outline-none transition focus:border-apple-green-400 focus:ring-2 focus:ring-apple-green-100'
+              >
+                <option value='all'>All statuses</option>
+                <option value='active'>
+                  {['Subjects', 'Sections', 'Curriculum'].includes(tab)
+                    ? 'Active / Offered'
+                    : 'Active'}
+                </option>
+                <option value='inactive'>
+                  {['Subjects', 'Sections', 'Curriculum'].includes(tab)
+                    ? 'Inactive / Not Offered'
+                    : 'Inactive'}
+                </option>
+              </select>
+            )}
           </div>
           <button
             type='button'
             onClick={openAdd}
-            className='flex h-11 w-full items-center justify-center gap-2 rounded-control bg-apple-green-600 px-4 text-body font-medium text-white transition hover:bg-apple-green-700 sm:w-auto'
+            className='flex h-11 w-full shrink-0 items-center justify-center gap-2 rounded-control bg-apple-green-600 px-4 text-body font-medium text-white transition hover:bg-apple-green-700 sm:w-auto'
           >
             <Plus size={16} />
             Add {tabNoun(tab)}
@@ -737,17 +820,19 @@ export default function RegistrarMasterDataPage() {
                     <th className='px-4 py-3'>Type</th>
                     <th className='px-4 py-3'>Department</th>
                     <th className='px-4 py-3'>Building</th>
+                    <th className='px-4 py-3'>Status</th>
                   </>
                 )}
                 {tab === 'Subjects' && (
                   <>
                     <th className='px-4 py-3'>Code</th>
                     <th className='px-4 py-3'>Title</th>
+                    <th className='px-4 py-3'>Prerequisites</th>
                     <th className='px-4 py-3'>Units</th>
                     <th className='px-4 py-3'>Semester</th>
                     <th className='px-4 py-3'>Lec hours</th>
                     <th className='px-4 py-3'>Lab hours</th>
-                    <th className='px-4 py-3'>Active</th>
+                    <th className='px-4 py-3'>Status</th>
                   </>
                 )}
                 {tab === 'Sections' && (
@@ -757,7 +842,7 @@ export default function RegistrarMasterDataPage() {
                     <th className='px-4 py-3'>Program</th>
                     <th className='px-4 py-3'>Year level</th>
                     <th className='px-4 py-3'>Term</th>
-                    <th className='px-4 py-3'>Active</th>
+                    <th className='px-4 py-3'>Status</th>
                   </>
                 )}
                 {tab === 'Curriculum' && (
@@ -765,6 +850,7 @@ export default function RegistrarMasterDataPage() {
                     <th className='px-4 py-3'>Section</th>
                     <th className='px-4 py-3'>Subject</th>
                     <th className='px-4 py-3'>Term</th>
+                    <th className='px-4 py-3'>Status</th>
                   </>
                 )}
                 {tab === 'Academic Terms' && (
@@ -784,9 +870,7 @@ export default function RegistrarMasterDataPage() {
               {rows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={
-                      tab === 'Departments' || tab === 'Curriculum' ? 5 : 7
-                    }
+                    colSpan={10}
                     className='px-3 py-8 text-center text-text-secondary'
                   >
                     No {tab.toLowerCase()} found.
@@ -890,15 +974,53 @@ export default function RegistrarMasterDataPage() {
                         <td className='px-4 py-3 text-text-secondary truncate'>
                           {String(row.building ?? '—')}
                         </td>
+                        <td className='px-4 py-3'>
+                          <button
+                            type='button'
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleActive('Rooms', row);
+                            }}
+                            className={`whitespace-nowrap rounded-full px-2 py-0.5 text-caption font-medium ${
+                              row.is_active === false
+                                ? 'bg-surface-tertiary text-text-tertiary'
+                                : 'bg-apple-green-50 text-apple-green-700'
+                            }`}
+                          >
+                            {statusLabel('Rooms', row.is_active as boolean | undefined)}
+                          </button>
+                        </td>
                       </>
                     )}
                     {tab === 'Subjects' && (
                       <>
-                        <td className='px-4 py-3 text-text-primary truncate'>
+                        <td className='px-4 py-3 text-text-primary truncate font-medium'>
                           {String(row.code ?? '')}
                         </td>
-                        <td className='px-4 py-3 text-text-secondary truncate'>
-                          {String(row.title ?? '')}
+                        <td className='px-4 py-3 text-text-secondary max-w-xs'>
+                          <div className='truncate'>{String(row.title ?? '')}</div>
+                          {Boolean(row.description) && (
+                            <div className='truncate text-caption text-text-tertiary'>
+                              {String(row.description)}
+                            </div>
+                          )}
+                        </td>
+                        <td className='px-4 py-3 text-text-secondary'>
+                          {((row.prerequisites as CoursePrerequisite[] | undefined) ?? []).length > 0 ? (
+                            <div className='flex flex-wrap gap-1'>
+                              {((row.prerequisites as CoursePrerequisite[]) ?? []).map((p) => (
+                                <span
+                                  key={p.id}
+                                  title={p.title}
+                                  className='inline-flex items-center rounded border border-border bg-surface-secondary px-1.5 py-0.5 text-caption font-medium text-text-primary'
+                                >
+                                  {p.code}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            '—'
+                          )}
                         </td>
                         <td className='px-4 py-3 text-text-secondary'>
                           {String(row.units ?? '')}
@@ -919,13 +1041,13 @@ export default function RegistrarMasterDataPage() {
                               e.stopPropagation();
                               handleToggleActive('Subjects', row);
                             }}
-                            className={`rounded-full px-2 py-0.5 text-caption font-medium ${
+                            className={`whitespace-nowrap rounded-full px-2 py-0.5 text-caption font-medium ${
                               row.is_active === false
                                 ? 'bg-surface-tertiary text-text-tertiary'
                                 : 'bg-apple-green-50 text-apple-green-700'
                             }`}
                           >
-                            {row.is_active === false ? 'Inactive' : 'Active'}
+                            {statusLabel('Subjects', row.is_active as boolean | undefined)}
                           </button>
                         </td>
                       </>
@@ -954,13 +1076,13 @@ export default function RegistrarMasterDataPage() {
                               e.stopPropagation();
                               handleToggleActive('Sections', row);
                             }}
-                            className={`rounded-full px-2 py-0.5 text-caption font-medium ${
+                            className={`whitespace-nowrap rounded-full px-2 py-0.5 text-caption font-medium ${
                               row.is_active === false
                                 ? 'bg-surface-tertiary text-text-tertiary'
                                 : 'bg-apple-green-50 text-apple-green-700'
                             }`}
                           >
-                            {row.is_active === false ? 'Inactive' : 'Active'}
+                            {statusLabel('Sections', row.is_active as boolean | undefined)}
                           </button>
                         </td>
                       </>
@@ -978,6 +1100,22 @@ export default function RegistrarMasterDataPage() {
                           {termList.find(
                             (term) => term.id === Number(row.term)
                           )?.name ?? 'All terms'}
+                        </td>
+                        <td className='px-4 py-3'>
+                          <button
+                            type='button'
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleActive('Curriculum', row);
+                            }}
+                            className={`whitespace-nowrap rounded-full px-2 py-0.5 text-caption font-medium ${
+                              row.is_active === false
+                                ? 'bg-surface-tertiary text-text-tertiary'
+                                : 'bg-apple-green-50 text-apple-green-700'
+                            }`}
+                          >
+                            {statusLabel('Curriculum', row.is_active as boolean | undefined)}
+                          </button>
                         </td>
                       </>
                     )}
@@ -1206,18 +1344,27 @@ export default function RegistrarMasterDataPage() {
                           Setup link
                         </Button>
                       )}
-                      {['Professors', 'Subjects', 'Sections'].includes(tab) && (
+                      {['Professors', 'Rooms', 'Subjects', 'Sections', 'Curriculum'].includes(tab) && (
                         <Button
                           type='button'
                           variant='secondary'
                           size='sm'
                           className='h-8 px-2 text-xs'
-                          disabled={updateProfessor.isPending ||
+                          disabled={
+                            updateProfessor.isPending ||
+                            updateRoom.isPending ||
                             updateSubject.isPending ||
-                            updateSection.isPending}
+                            updateSection.isPending ||
+                            updateCurriculum.isPending
+                          }
                           onClick={() =>
                             handleToggleActive(
-                              tab as 'Professors' | 'Subjects' | 'Sections',
+                              tab as
+                                | 'Professors'
+                                | 'Rooms'
+                                | 'Subjects'
+                                | 'Sections'
+                                | 'Curriculum',
                               row
                             )
                           }
@@ -1298,7 +1445,9 @@ export default function RegistrarMasterDataPage() {
         </div>
 
         <div className='flex-1 overflow-y-auto p-6'>
-          <form onSubmit={(e) => {
+          <form
+            key={`${drawer.tab}-${drawer.mode}-${String(drawer.item?.id ?? 'new')}`}
+            onSubmit={(e) => {
             e.preventDefault();
             const form = e.currentTarget as HTMLFormElement;
             const formData = new FormData(form);
@@ -1486,6 +1635,11 @@ export default function RegistrarMasterDataPage() {
                     </label>
                     <select
                       name='room_type'
+                      defaultValue={
+                        drawer.mode === 'edit'
+                          ? String(drawer.item!.room_type ?? 'general')
+                          : 'general'
+                      }
                       className='h-9 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
                     >
                       <option value='lecture'>Lecture</option>
@@ -1499,6 +1653,11 @@ export default function RegistrarMasterDataPage() {
                     </label>
                     <select
                       name='department'
+                      defaultValue={
+                        drawer.mode === 'edit' && drawer.item!.department != null
+                          ? String(drawer.item!.department)
+                          : ''
+                      }
                       className='h-9 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
                     >
                       <option value=''>None</option>
@@ -1559,6 +1718,78 @@ export default function RegistrarMasterDataPage() {
                       }
                       className='h-9 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
                     />
+                  </div>
+                  <div className='flex flex-col gap-1.5 sm:col-span-2'>
+                    <label className='text-xs font-medium text-text-secondary'>
+                      Description
+                    </label>
+                    <textarea
+                      name='description'
+                      rows={3}
+                      defaultValue={
+                        drawer.mode === 'edit'
+                          ? String(drawer.item!.description ?? '')
+                          : ''
+                      }
+                      placeholder='Optional course description and scope…'
+                      className='rounded-lg border border-border bg-surface px-2.5 py-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
+                    />
+                  </div>
+                  <div className='flex flex-col gap-1.5 sm:col-span-2'>
+                    <label className='text-xs font-medium text-text-secondary'>
+                      Prerequisites
+                    </label>
+                    <select
+                      aria-label='Add prerequisite subject'
+                      value=''
+                      onChange={(e) => {
+                        const id = Number(e.target.value);
+                        if (id && !selectedPrereqIds.includes(id)) {
+                          setSelectedPrereqIds((prev) => [...prev, id]);
+                        }
+                      }}
+                      className='h-9 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-apple-green-400'
+                    >
+                      <option value=''>Add prerequisite subject…</option>
+                      {courseList
+                        .filter(
+                          (c) =>
+                            c.id !== Number(drawer.item?.id ?? -1) &&
+                            !selectedPrereqIds.includes(c.id)
+                        )
+                        .map((c) => (
+                          <option key={c.id} value={String(c.id)}>
+                            {c.code} — {c.title}
+                          </option>
+                        ))}
+                    </select>
+                    {selectedPrereqIds.length > 0 && (
+                      <div className='mt-1 flex flex-wrap gap-1.5'>
+                        {selectedPrereqIds.map((id) => {
+                          const match = courseList.find((c) => c.id === id);
+                          return (
+                            <span
+                              key={id}
+                              className='inline-flex items-center gap-1 rounded-full border border-border bg-surface-secondary px-2 py-0.5 text-xs text-text-primary'
+                            >
+                              {match ? match.code : `#${id}`}
+                              <button
+                                type='button'
+                                aria-label={`Remove prerequisite ${match?.code ?? id}`}
+                                onClick={() =>
+                                  setSelectedPrereqIds((prev) =>
+                                    prev.filter((item) => item !== id)
+                                  )
+                                }
+                                className='text-text-tertiary hover:text-danger'
+                              >
+                                <XIcon size={12} />
+                              </button>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                   <div className='flex flex-col gap-1.5'>
                     <label className='text-xs font-medium text-text-secondary'>
@@ -1887,7 +2118,7 @@ export default function RegistrarMasterDataPage() {
         message={
           deleteTarget?.tab === 'Academic Terms'
             ? `Delete "${deleteTarget?.label}"? Its sections, assignments and schedules will also be removed. This cannot be undone.`
-            : `Are you sure you want to delete "${deleteTarget?.label}"? This cannot be undone.`
+            : `Are you sure you want to delete "${deleteTarget?.label}"? This cannot be undone. If this record is used in historical schedules, deletion will be blocked—mark it Inactive instead to preserve past schedules.`
         }
         confirmText='Delete'
         cancelText='Cancel'

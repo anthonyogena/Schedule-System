@@ -203,11 +203,13 @@ export function useRoomTypes(opts?: { enabled?: boolean }) {
 }
 
 export function useRooms(opts?: {
+  includeInactive?: boolean;
   enabled?: boolean;
 }) {
+  const includeInactive = opts?.includeInactive;
   return useQuery({
-    queryKey: ['rooms'],
-    queryFn: () => scheduleService.getRooms(),
+    queryKey: ['rooms', includeInactive ?? false],
+    queryFn: () => scheduleService.getRooms(includeInactive),
     enabled: opts?.enabled ?? true,
   });
 }
@@ -662,6 +664,7 @@ export function useUpdateRoom() {
         department: number | null;
         building: string;
         room_type: string;
+        is_active: boolean;
       }>;
     }) => scheduleService.updateRoom(id, payload),
     onSuccess: () => {
@@ -688,6 +691,8 @@ export function useCreateSubject() {
     mutationFn: (payload: {
       code: string;
       title: string;
+      description?: string;
+      prerequisite_ids?: number[];
       units: number;
       lec_hours?: number;
       lab_hours?: number;
@@ -716,6 +721,8 @@ export function useUpdateSubject() {
       payload: Partial<{
         code: string;
         title: string;
+        description: string;
+        prerequisite_ids: number[];
         units: number;
         lec_hours: number;
         lab_hours: number;
@@ -1069,10 +1076,40 @@ export function useDeleteProfessorSubject(departmentId: number) {
   });
 }
 
-export function useSectionSubjects(sectionId?: number) {
+export function useSectionSubjects(opts?: {
+  sectionId?: number;
+  includeInactive?: boolean;
+}) {
+  const sectionId = opts?.sectionId;
+  const includeInactive = opts?.includeInactive;
   return useQuery({
-    queryKey: ['section-subjects', sectionId ?? null],
-    queryFn: () => scheduleService.getSectionSubjects(sectionId),
+    queryKey: ['section-subjects', sectionId ?? null, includeInactive ?? false],
+    queryFn: () => scheduleService.getSectionSubjects(sectionId, includeInactive),
+  });
+}
+
+export function useUpdateSectionSubject() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      payload,
+    }: {
+      id: number;
+      payload: Partial<{ is_active: boolean }>;
+    }) => scheduleService.updateSectionSubject(id, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['section-subjects'] });
+      for (const key of [
+        'all-assignments',
+        'registrar-all-assignments',
+        'schedules',
+        'registrar-all-schedules',
+        'schedule-runs',
+      ]) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    },
   });
 }
 

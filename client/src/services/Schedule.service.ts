@@ -30,7 +30,7 @@ import type {
   TeacherListItem,
   AvailabilityWindow,
 } from '../types/Types';
-import { apiAllPages, apiBlob, apiFetch, apiJson } from './http';
+import { apiAllPages, apiBlob, apiFetch, apiJson, apiVoid } from './http';
 
 export type StudentScheduleParams = {
   section: string;
@@ -132,7 +132,7 @@ class ScheduleService {
   }
 
   async deleteTerm(id: number) {
-    await apiFetch(`${BASE_URL}/api/academics/terms/${id}/`, {
+    await apiVoid(`${BASE_URL}/api/academics/terms/${id}/`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -171,9 +171,10 @@ class ScheduleService {
     return data;
   }
 
-  async getRooms(): Promise<Room[]> {
+  async getRooms(includeInactive?: boolean): Promise<Room[]> {
     // /api/rooms/ is paginated; fetch all pages.
-    const data: Room[] = await apiAllPages(`${BASE_URL}/api/rooms/`);
+    const query = includeInactive ? '?include_inactive=1' : '';
+    const data: Room[] = await apiAllPages(`${BASE_URL}/api/rooms/${query}`);
 
     return data;
   }
@@ -618,6 +619,7 @@ class ScheduleService {
     department: number | null;
     building: string;
     room_type: string;
+    is_active: boolean;
   }>) {
     return apiJson(`${BASE_URL}/api/rooms/${id}/`, {
       method: 'PATCH',
@@ -627,7 +629,7 @@ class ScheduleService {
   }
 
   async deleteRoom(id: number) {
-    await apiFetch(`${BASE_URL}/api/rooms/${id}/`, {
+    await apiVoid(`${BASE_URL}/api/rooms/${id}/`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -638,6 +640,8 @@ class ScheduleService {
   async createSubject(payload: {
     code: string;
     title: string;
+    description?: string;
+    prerequisite_ids?: number[];
     units: number;
     lec_hours?: number;
     lab_hours?: number;
@@ -653,6 +657,8 @@ class ScheduleService {
   async updateSubject(id: number, payload: Partial<{
     code: string;
     title: string;
+    description: string;
+    prerequisite_ids: number[];
     units: number;
     lec_hours: number;
     lab_hours: number;
@@ -667,7 +673,7 @@ class ScheduleService {
   }
 
   async deleteSubject(id: number) {
-    await apiFetch(`${BASE_URL}/api/subjects/${id}/`, {
+    await apiVoid(`${BASE_URL}/api/subjects/${id}/`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -705,7 +711,7 @@ class ScheduleService {
   }
 
   async deleteSection(id: number) {
-    await apiFetch(`${BASE_URL}/api/sections/${id}/`, {
+    await apiVoid(`${BASE_URL}/api/sections/${id}/`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -747,7 +753,7 @@ class ScheduleService {
   }
 
   async deleteProfessor(id: number) {
-    await apiFetch(`${BASE_URL}/api/profs/${id}/`, {
+    await apiVoid(`${BASE_URL}/api/profs/${id}/`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -787,7 +793,7 @@ class ScheduleService {
   }
 
   async deleteDepartment(id: number) {
-    await apiFetch(`${BASE_URL}/api/departments/${id}/`, {
+    await apiVoid(`${BASE_URL}/api/departments/${id}/`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -853,8 +859,11 @@ class ScheduleService {
 
   /* ---------- Section Subject Requirements ---------- */
 
-  async getSectionSubjects(sectionId?: number) {
-    const query = sectionId ? `?section=${sectionId}` : '';
+  async getSectionSubjects(sectionId?: number, includeInactive?: boolean) {
+    const params = new URLSearchParams();
+    if (sectionId) params.set('section', String(sectionId));
+    if (includeInactive) params.set('include_inactive', '1');
+    const query = params.toString() ? `?${params.toString()}` : '';
     const data: SectionSubject[] = await apiAllPages(
       `${BASE_URL}/api/section-subjects/${query}`
     );
@@ -877,8 +886,23 @@ class ScheduleService {
     return data;
   }
 
+  async updateSectionSubject(
+    id: number,
+    payload: Partial<{ is_active: boolean }>
+  ) {
+    const data: SectionSubject = await apiJson(
+      `${BASE_URL}/api/section-subjects/${id}/`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    return data;
+  }
+
   async deleteSectionSubject(id: number) {
-    await apiFetch(`${BASE_URL}/api/section-subjects/${id}/`, {
+    await apiVoid(`${BASE_URL}/api/section-subjects/${id}/`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
     });

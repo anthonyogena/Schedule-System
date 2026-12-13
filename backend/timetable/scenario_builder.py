@@ -46,7 +46,7 @@ def build_scenario(term=None, section_ids=None, assignment_ids=None) -> Scenario
             # explicit lecture/laboratory choice overrides that.
             room_type=r.room_type if r.room_type in ("lecture", "laboratory") else "",
         )
-        for r in Room.objects.select_related("department")
+        for r in Room.objects.filter(is_active=True).select_related("department")
     ]
 
     meetings = []
@@ -54,7 +54,10 @@ def build_scenario(term=None, section_ids=None, assignment_ids=None) -> Scenario
     assignments = Assignment.objects.select_related(
         "prof__department", "subject", "section"
     ).prefetch_related("meetings").filter(
-        term=term, section__is_active=True, subject__is_active=True
+        term=term,
+        section__is_active=True,
+        subject__is_active=True,
+        prof__user__is_active=True,
     )
     if section_ids is not None or assignment_ids is not None:
         assignments = assignments.filter(
@@ -141,7 +144,7 @@ def build_scenario_from_published_preferences(term=None) -> Scenario:
             building=r.building or "",
             room_type=r.room_type if r.room_type in ("lecture", "laboratory") else "",
         )
-        for r in Room.objects.select_related("department")
+        for r in Room.objects.filter(is_active=True).select_related("department")
     ]
 
     meetings = []
@@ -155,6 +158,7 @@ def build_scenario_from_published_preferences(term=None) -> Scenario:
         section__isnull=False,
         section__is_active=True,
         subject__is_active=True,
+        professor__user__is_active=True,
     ).select_related(
         "professor__department", "professor__user", "subject", "section"
     )
