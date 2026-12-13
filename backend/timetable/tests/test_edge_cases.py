@@ -85,36 +85,34 @@ class EdgeCaseTests(TestCase):
         # Should be infeasible due to professor hours but not crash
         self.assertFalse(result.feasible)
 
-    def test_all_async_invalid(self):
-        """All async meetings - should be rejected by validation."""
+    def test_all_async_valid(self):
+        """All async meetings are valid for online-only teaching loads."""
         prof = ProfessorFactory(department=self.dept)
         section = SectionFactory(term=self.term)
         subject = SubjectFactory()
-        
+
         assignment = AssignmentFactory(
             prof=prof,
             subject=subject,
             section=section,
-            term=self.term
+            term=self.term,
         )
-        
-        # Try to create async-only meeting via serializer - should fail validation
+
         from timetable.serializers import AssignmentSerializer
-        
-        # First create a valid sync meeting
+
         MeetingSlotFactory(assignment=assignment, mode="sync", duration_slots=2)
-        
-        # Now try to replace with only async via serializer
-        serializer = AssignmentSerializer(assignment, data={
-            "prof": prof.id,
-            "subject": subject.id,
-            "section": section.id,
-            "term": self.term.id,
-            "meetings": [{"mode": "async", "duration_slots": 1}]
-        })
-        serializer.is_valid()
-        self.assertFalse(serializer.is_valid())
-        self.assertIn("meetings", serializer.errors)
+
+        serializer = AssignmentSerializer(
+            assignment,
+            data={
+                "prof": prof.id,
+                "subject": subject.id,
+                "section": section.id,
+                "term": self.term.id,
+                "meetings": [{"mode": "async", "duration_slots": 1}],
+            },
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_overlapping_terms(self):
         """Two terms overlapping in dates."""

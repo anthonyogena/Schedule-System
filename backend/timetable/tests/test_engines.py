@@ -476,3 +476,48 @@ class RoomTypeTests(SimpleTestCase):
         scenario = _room_type_scenario("lab", "R201")
         self.assertEqual(legal_rooms(scenario, scenario.meetings[0]), [])
 
+    def test_async_meeting_skips_room_and_does_not_block_sync_slot(self):
+        # One room, one 2-hour window, same professor & section has both sync and async.
+        # Async gets room_id=None and must not block the sync meeting in that window.
+        scenario = Scenario(
+            rooms=[RoomRef(id=1, name="Lecture 1", capacity=40, department="CS")],
+            meetings=[
+                Meeting(
+                    meeting_id=1,
+                    assignment_id=1,
+                    prof_id=1,
+                    prof_label="Prof A",
+                    subject_label="COSC 50",
+                    section_id=10,
+                    section_name="BSCS 1-A",
+                    section_headcount=30,
+                    duration_slots=2,
+                    department="CS",
+                    mode="async",
+                ),
+                Meeting(
+                    meeting_id=2,
+                    assignment_id=2,
+                    prof_id=1,
+                    prof_label="Prof A",
+                    subject_label="COSC 60",
+                    section_id=10,
+                    section_name="BSCS 1-A",
+                    section_headcount=30,
+                    duration_slots=2,
+                    department="CS",
+                    mode="sync",
+                ),
+            ],
+            availability=[Availability(prof_id=1, day=0, start=8 * 60, end=10 * 60)],
+            day_ranges={0: (7 * 60, 19 * 60)},
+        )
+        for algorithm in ("greedy", "min_conflicts", "backtracking"):
+            with self.subTest(algorithm=algorithm):
+                result = run(algorithm, scenario, seed=0)
+                self.assertTrue(result.feasible, result.violations)
+                self.assertEqual(len(result.classes), 2)
+                by_id = {c.meeting_id: c for c in result.classes}
+                self.assertIsNone(by_id[1].room_id)
+                self.assertEqual(by_id[2].room_id, 1)
+

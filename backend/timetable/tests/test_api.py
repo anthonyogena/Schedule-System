@@ -856,7 +856,7 @@ class AssignmentApiTests(ApiTestCase):
         )
         self.assertEqual(response.status_code, 400)
 
-    def test_all_async_meetings_rejected(self):
+    def test_all_async_meetings_accepted(self):
         subject_id, section_id = self._seed_ids()
         self.auth(self.reg_token)
         response = self.client.post(
@@ -869,7 +869,8 @@ class AssignmentApiTests(ApiTestCase):
             ),
             format="json",
         )
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual([m["mode"] for m in response.data["meetings"]], ["async", "async"])
 
     def test_sync_plus_async_accepted(self):
         subject_id, section_id = self._seed_ids()
@@ -903,7 +904,7 @@ class AssignmentApiTests(ApiTestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(len(response.data["meetings"]), 2)
 
-    def test_update_omitting_meetings_rejects_legacy_all_async(self):
+    def test_update_omitting_meetings_allows_all_async(self):
         subject_id, section_id = self._seed_ids()
         other_section = Section.objects.create(name="BSIT-3B", headcount=25)
         assignment = make_assignment(self.prof, Subject.objects.get(pk=subject_id), Section.objects.get(pk=section_id), [("async", 1), ("async", 1)])
@@ -913,7 +914,7 @@ class AssignmentApiTests(ApiTestCase):
             {"section": other_section.pk},
             format="json",
         )
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 200)
 
     def test_assignment_response_includes_section_headcount(self):
         subject_id, section_id = self._seed_ids()

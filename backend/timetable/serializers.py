@@ -44,6 +44,9 @@ class MeetingSlotSerializer(serializers.ModelSerializer):
 class AssignmentSerializer(serializers.ModelSerializer):
     prof_name = serializers.SerializerMethodField()
     subject_label = serializers.SerializerMethodField()
+    subject_description = serializers.CharField(
+        source="subject.description", read_only=True, default=""
+    )
     section_name = serializers.SerializerMethodField()
     section_headcount = serializers.IntegerField(
         source="section.headcount", read_only=True
@@ -61,6 +64,7 @@ class AssignmentSerializer(serializers.ModelSerializer):
             "meetings",
             "prof_name",
             "subject_label",
+            "subject_description",
             "section_name",
             "section_headcount",
             "source",
@@ -89,23 +93,6 @@ class AssignmentSerializer(serializers.ModelSerializer):
                 ),
             )
 
-    def _has_synchronous_meeting(self, meetings):
-        return any(
-            m.get("mode", MeetingSlot.Mode.SYNC) in (MeetingSlot.Mode.SYNC, MeetingSlot.Mode.LAB)
-            for m in meetings
-        )
-
-    def _raise_requires_synchronous(self):
-        raise serializers.ValidationError(
-            {
-                "meetings": (
-                    "A subject must have at least one synchronous "
-                    "(sync or lab) meeting per week; the load cannot "
-                    "be all asynchronous."
-                )
-            }
-        )
-
     def validate(self, attrs):
         meetings = attrs.get("meetings")
         if meetings is not None:
@@ -113,19 +100,12 @@ class AssignmentSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"meetings": "An assignment must have at least one meeting."}
                 )
-            if not self._has_synchronous_meeting(meetings):
-                self._raise_requires_synchronous()
         elif self.instance is not None:
             existing = list(self.instance.meetings.all())
             if not existing:
                 raise serializers.ValidationError(
                     {"meetings": "An assignment must have at least one meeting."}
                 )
-            if not any(
-                m.mode in (MeetingSlot.Mode.SYNC, MeetingSlot.Mode.LAB)
-                for m in existing
-            ):
-                self._raise_requires_synchronous()
         return attrs
 
     def create(self, validated_data):
@@ -246,7 +226,13 @@ class ScheduledClassSerializer(serializers.ModelSerializer):
     subject_id = serializers.IntegerField(source="assignment.subject_id", read_only=True)
     section_id = serializers.IntegerField(source="assignment.section_id", read_only=True)
     section_name = serializers.SerializerMethodField()
+    section_program = serializers.CharField(
+        source="assignment.section.program", read_only=True, allow_null=True
+    )
     subject_label = serializers.SerializerMethodField()
+    subject_description = serializers.CharField(
+        source="assignment.subject.description", read_only=True, default=""
+    )
     room_name = serializers.SerializerMethodField()
     end_time = serializers.TimeField(read_only=True)
     mode_display = serializers.CharField(source="get_mode_display", read_only=True)
@@ -265,7 +251,9 @@ class ScheduledClassSerializer(serializers.ModelSerializer):
             "subject_id",
             "section_id",
             "section_name",
+            "section_program",
             "subject_label",
+            "subject_description",
             "room",
             "room_name",
             "day",

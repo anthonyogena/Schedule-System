@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -162,7 +163,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
     const [menuStyle, setMenuStyle] = useState<{
       top: number;
       left: number;
-      width: number;
+      minWidth: number;
       maxHeight: number;
     } | null>(null);
 
@@ -207,9 +208,9 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
       const top = openUpward
         ? Math.max(8, rect.top - gap - estimatedHeight)
         : rect.bottom + gap;
-      const width = Math.min(Math.max(rect.width, 160), vw - 16);
-      const left = Math.max(8, Math.min(rect.left, vw - width - 8));
-      setMenuStyle({ top, left, width, maxHeight });
+      const minWidth = Math.min(Math.max(rect.width, 160), vw - 16);
+      const left = Math.max(8, Math.min(rect.left, vw - minWidth - 8));
+      setMenuStyle({ top, left, minWidth, maxHeight });
     }, [items.length]);
 
     const openMenu = () => {
@@ -281,6 +282,15 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
         window.removeEventListener('resize', handleResize);
       };
     }, [open, computePosition]);
+
+    useLayoutEffect(() => {
+      if (!open || !menuRef.current || !triggerRef.current) return;
+      const menuWidth = menuRef.current.getBoundingClientRect().width;
+      const rect = triggerRef.current.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const clampedLeft = Math.max(8, Math.min(rect.left, vw - menuWidth - 8));
+      menuRef.current.style.left = `${clampedLeft}px`;
+    }, [open, menuStyle?.minWidth, items.length]);
 
     useEffect(() => {
       if (!open || activeIndex < 0 || !menuRef.current) return;
@@ -393,7 +403,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
           aria-invalid={ariaInvalid}
           aria-required={ariaRequired ?? (required ? true : undefined)}
           disabled={disabled}
-          title={title}
+          title={title ?? displayLabel}
           onClick={() => (open ? closeMenu(false) : openMenu())}
           onKeyDown={handleTriggerKeyDown}
           className={cn(
@@ -436,7 +446,9 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
                 position: 'fixed',
                 top: menuStyle.top,
                 left: menuStyle.left,
-                width: menuStyle.width,
+                minWidth: menuStyle.minWidth,
+                width: 'max-content',
+                maxWidth: 'min(24rem, calc(100vw - 16px))',
                 maxHeight: menuStyle.maxHeight,
               }}
               className='z-[120] overflow-y-auto rounded-xl border border-border bg-surface p-1 shadow-overlay'

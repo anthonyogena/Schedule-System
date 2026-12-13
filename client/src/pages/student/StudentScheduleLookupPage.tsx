@@ -43,9 +43,14 @@ export default function StudentScheduleLookupPage() {
     searchParams.get('search') ?? ''
   );
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
+    const hasSpecificFilter =
+      (searchParams.get('section') && searchParams.get('section') !== 'all') ||
+      (searchParams.get('professor') && searchParams.get('professor') !== 'all') ||
+      (searchParams.get('room') && searchParams.get('room') !== 'all');
     const fromUrl = searchParams.get('view');
-    if (fromUrl === 'grid' || fromUrl === 'list') return fromUrl;
-    return window.innerWidth < 768 ? 'list' : 'grid';
+    if (fromUrl === 'grid' && hasSpecificFilter) return 'grid';
+    if (fromUrl === 'list') return 'list';
+    return hasSpecificFilter && window.innerWidth >= 768 ? 'grid' : 'list';
   });
 
   const {
@@ -227,6 +232,12 @@ export default function StudentScheduleLookupPage() {
     setSelectedDepartmentId(nextDept || 'all');
     setSelectedSectionId('all');
     setSelectedProfessorId('all');
+    setViewMode('list');
+  };
+
+  const handleSectionChange = (nextSection: number | 'all') => {
+    setSelectedSectionId(nextSection);
+    setViewMode(nextSection === 'all' ? 'list' : 'grid');
   };
 
   const handleResetFilters = () => {
@@ -235,6 +246,18 @@ export default function StudentScheduleLookupPage() {
     setSelectedProfessorId('all');
     setSelectedRoomId('all');
     setSearchQuery('');
+    setViewMode('list');
+  };
+
+  const handleToggleView = () => {
+    if (viewMode === 'list') {
+      if (!isSingleFilter && filteredSections.length > 0) {
+        setSelectedSectionId(filteredSections[0].id);
+      }
+      setViewMode('grid');
+    } else {
+      setViewMode('list');
+    }
   };
 
   if (termsLoading || sectionsLoading || scheduleLoading) {
@@ -289,13 +312,13 @@ export default function StudentScheduleLookupPage() {
         viewMode={viewMode}
         showViewToggle={showViewToggle}
         onTermChange={setSelectedTermCode}
-        onSectionChange={setSelectedSectionId}
+        onSectionChange={handleSectionChange}
         onProfessorChange={setSelectedProfessorId}
         onRoomChange={setSelectedRoomId}
         onDepartmentChange={handleDepartmentChange}
         onSearchChange={setSearchQuery}
         onReset={handleResetFilters}
-        onToggleView={() => setViewMode((v) => (v === 'grid' ? 'list' : 'grid'))}
+        onToggleView={handleToggleView}
       />
 
       {filteredClasses.length === 0 && (

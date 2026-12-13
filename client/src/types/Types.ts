@@ -273,6 +273,7 @@ export interface CourseAssignmentDetail {
   meetings: CourseAssignmentMeeting[];
   prof_name: string;
   subject_label: string;
+  subject_description?: string;
   section_name: string;
   section_headcount: number;
   source?: 'manual' | 'auto';
@@ -288,7 +289,9 @@ export interface Schedule {
   subject_id?: number;
   section_id: number;
   section_name: string;
+  section_program?: string | null;
   subject_label: string;
+  subject_description?: string;
   room: number | null;
   room_name: string | null;
   day: number;
@@ -564,7 +567,7 @@ export interface PublicClass {
   start_time: string;
   end_time: string;
   duration_slots: number;
-  subject: { code: string; title: string };
+  subject: { code: string; title: string; description?: string };
   section: { id: number; name: string; program: string | null; year_level: number | null };
   room: { id: number; name: string; building: string } | null;
   professor: { id: number; name: string; department: string | null };
@@ -592,6 +595,7 @@ export interface ProfessorPreference {
   subject: number;
   subject_code: string;
   subject_title: string;
+  subject_description?: string;
   section: number | null;
   section_name: string | null;
   term: number;
@@ -613,6 +617,7 @@ export interface ProfessorPreferenceListItem {
   subject: number;
   subject_code: string;
   subject_title: string;
+  subject_description?: string;
   section: number | null;
   section_name: string | null;
   term: number;

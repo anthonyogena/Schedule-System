@@ -11,6 +11,7 @@ import TeacherAssignmentPage from './pages/teacher/TeacherAssignmentPage';
 import TeacherAssingmentDetailPage from './pages/teacher/TeacherAssingmentDetailPage';
 import ProfessorPreferenceDashboard from './pages/teacher/ProfessorPreferenceDashboard';
 import DepartmentHeadDashboard from './pages/department-head/DepartmentHeadDashboard';
+import DepartmentHeadOverviewPage from './pages/department-head/DepartmentHeadOverviewPage';
 
 import TeacherRoomPage from './pages/teacher/TeacherRoomPage';
 import TeacherRoomDetailPage from './pages/teacher/TeacherRoomDetailPage';
@@ -219,7 +220,7 @@ const Router = createBrowserRouter([
     children: [
       {
         index: true,
-        element: <DepartmentHeadDashboard />,
+        element: <DepartmentHeadOverviewPage />,
       },
       {
         path: 'assignments',
@@ -249,9 +250,9 @@ const Router = createBrowserRouter([
         element: <Navigate to='/department-head/schedules' replace />,
       },
       {
-        // Legacy PR #85 link; the dashboard is the submissions view now.
+        // Legacy PR #85 link; route to the submissions tab in Assignments.
         path: 'submissions',
-        element: <Navigate to='/department-head' replace />,
+        element: <Navigate to='/department-head/assignments?tab=submissions' replace />,
       },
     ],
   },

@@ -32,10 +32,10 @@ export function CalendarGrid({ classes, viewBySection }: CalendarGridProps) {
   );
 
   return (
-    <div className='w-full overflow-x-auto overflow-y-auto visible-scrollbar max-h-[calc(100vh-24rem)]'>
+    <div className='w-full overflow-x-auto rounded-xl border border-border bg-surface'>
       <div className='w-full min-w-[680px]'>
         <div
-          className='grid w-full gap-px rounded-card border border-border bg-surface'
+          className='grid w-full gap-px bg-surface'
           style={{
             gridTemplateColumns: '2.25rem repeat(6, minmax(0, 1fr))',
             gridTemplateRows: `2.5rem repeat(${ROW_COUNT}, 64px)`,

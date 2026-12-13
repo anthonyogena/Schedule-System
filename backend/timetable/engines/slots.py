@@ -14,6 +14,12 @@ from .scenario import (
 )
 
 
+def is_async_meeting(meeting: Meeting) -> bool:
+    """True when a meeting runs asynchronously online without a physical room."""
+    mode = (meeting.mode or "").casefold()
+    return mode in ("async", "asynchronous")
+
+
 def minutes(scenario: Scenario, slots: int) -> int:
     return slots * scenario.slot_minutes
 
@@ -84,12 +90,13 @@ def legal_time_slots(
     occupied: Dict[int, set] = defaultdict(set)
     for placement in placed.values():
         other = meeting_map[placement.meeting_id]
-        if other.prof_id != meeting.prof_id:
+        if other.prof_id != meeting.prof_id or is_async_meeting(other):
             continue
         day_start = scenario.day_ranges[placement.day][0]
         first = (placement.start - day_start) // scenario.slot_minutes
         occupied[placement.day].update(range(first, first + other.duration_slots))
 
+    meeting_is_async = is_async_meeting(meeting)
     results = []
     for day, (day_start, day_end) in scenario.day_ranges.items():
         if not ignore_caps and used[(meeting.prof_id, day)] + duration > max_hours * 60:
@@ -107,20 +114,20 @@ def legal_time_slots(
                 start += scenario.slot_minutes
                 continue
 
-            first = (start - day_start) // scenario.slot_minutes
-            left = first - 1
-            while left in occupied[day]:
-                left -= 1
-            right = first + meeting.duration_slots
-            while right in occupied[day]:
-                right += 1
-            if (
-                not ignore_caps
-                and (right - left - 1) * scenario.slot_minutes
-                > max_consecutive * 60
-            ):
-                start += scenario.slot_minutes
-                continue
+            if not ignore_caps and not meeting_is_async:
+                first = (start - day_start) // scenario.slot_minutes
+                left = first - 1
+                while left in occupied[day]:
+                    left -= 1
+                right = first + meeting.duration_slots
+                while right in occupied[day]:
+                    right += 1
+                if (
+                    (right - left - 1) * scenario.slot_minutes
+                    > max_consecutive * 60
+                ):
+                    start += scenario.slot_minutes
+                    continue
 
             results.append((day, start))
             start += scenario.slot_minutes
@@ -253,12 +260,16 @@ def is_time_free(
     day: int,
     start: int,
 ) -> bool:
+    if is_async_meeting(meeting):
+        return True
     duration = minutes(scenario, meeting.duration_slots)
     meeting_map = scenario.meeting_map()
     for placement in placed.values():
         if placement.day != day:
             continue
         other = meeting_map[placement.meeting_id]
+        if is_async_meeting(other):
+            continue
         other_duration = minutes(scenario, other.duration_slots)
         if not overlaps(
             start, start + duration, placement.start, placement.start + other_duration

@@ -72,6 +72,7 @@ export default function DepartmentCreateAssignment({
 }) {
   const [selectedDeptId, setSelectedDeptId] = useState<number | null>(null);
   const [selectedTermId, setSelectedTermId] = useState<number | null>(null);
+  const [qualSubjectId, setQualSubjectId] = useState('');
   const [autoAssignConfirmOpen, setAutoAssignConfirmOpen] = useState(false);
   const [autoAssignSummary, setAutoAssignSummary] =
     useState<AutoAssignResult | null>(null);
@@ -84,7 +85,7 @@ export default function DepartmentCreateAssignment({
   const [loadProfId, setLoadProfId] = useState('');
   const [loadSubjectId, setLoadSubjectId] = useState('');
   const [loadSectionId, setLoadSectionId] = useState('');
-  const [loadMode, setLoadMode] = useState<'sync' | 'lab'>('sync');
+  const [loadMode, setLoadMode] = useState<'sync' | 'lab' | 'async'>('sync');
   const [loadDuration, setLoadDuration] = useState(2);
   const [deleteLoadTarget, setDeleteLoadTarget] = useState<{
     id: number;
@@ -215,7 +216,13 @@ export default function DepartmentCreateAssignment({
     setLoadProfId(String(load.prof));
     setLoadSubjectId(String(load.subject));
     setLoadSectionId(String(load.section));
-    setLoadMode(firstSlot?.mode === 'lab' ? 'lab' : 'sync');
+    setLoadMode(
+      firstSlot?.mode === 'lab'
+        ? 'lab'
+        : firstSlot?.mode === 'async'
+          ? 'async'
+          : 'sync'
+    );
     setLoadDuration(firstSlot?.duration_slots ?? 2);
     setLoadModalOpen(true);
   };
@@ -325,6 +332,7 @@ export default function DepartmentCreateAssignment({
       });
       toast.addToast({ type: 'success', title: 'Assignment created.' });
       form.reset();
+      setQualSubjectId('');
     } catch {
       toast.addToast({ type: 'error', title: 'Failed to create assignment.' });
     }
@@ -556,9 +564,9 @@ export default function DepartmentCreateAssignment({
                 <Table aria-label='Current professor assignments'>
                   <THead>
                     <TR>
-                      <TH>Professor</TH>
-                      <TH>Subject</TH>
-                      <TH className='w-16 text-right'>Action</TH>
+                      <TH className='sticky top-0 z-10 bg-surface-tertiary'>Professor</TH>
+                      <TH className='sticky top-0 z-10 bg-surface-tertiary'>Subject</TH>
+                      <TH className='sticky top-0 z-10 w-16 bg-surface-tertiary text-right'>Action</TH>
                     </TR>
                   </THead>
                   <TBody>
@@ -651,6 +659,7 @@ export default function DepartmentCreateAssignment({
                 onChange={(e) => {
                   const id = Number(e.target.value) || null;
                   setSelectedDeptId(id);
+                  setQualSubjectId('');
                   setAutoAssignSummary(null);
                 }}
               >
@@ -684,28 +693,41 @@ export default function DepartmentCreateAssignment({
                 ))}
               </SelectField>
 
-              <SelectField
-                id='assignment-subject'
-                name='subject_id'
-                label='Subject'
-                required
-                disabled={isLoadingSubjects || subjects.length === 0}
-                hint={
-                  isLoadingSubjects
-                    ? 'Loading subjects…'
-                    : subjects.length === 0
-                      ? 'No subjects available for this department.'
-                      : undefined
-                }
-                defaultValue=''
-              >
-                <option value=''>Select subject</option>
-                {subjects.map((subject) => (
-                  <option key={subject.id} value={String(subject.id)}>
-                    {subject.code} – {subject.title}
-                  </option>
-                ))}
-              </SelectField>
+              <div>
+                <SelectField
+                  id='assignment-subject'
+                  name='subject_id'
+                  label='Subject'
+                  required
+                  disabled={isLoadingSubjects || subjects.length === 0}
+                  hint={
+                    isLoadingSubjects
+                      ? 'Loading subjects…'
+                      : subjects.length === 0
+                        ? 'No subjects available for this department.'
+                        : undefined
+                  }
+                  value={qualSubjectId}
+                  onChange={(e) => setQualSubjectId(e.target.value)}
+                >
+                  <option value=''>Select subject</option>
+                  {subjects.map((subject) => (
+                    <option key={subject.id} value={String(subject.id)}>
+                      {subject.code} – {subject.title}
+                    </option>
+                  ))}
+                </SelectField>
+                {(() => {
+                  const selectedQualDesc = subjects
+                    .find((subject) => String(subject.id) === qualSubjectId)
+                    ?.description?.trim();
+                  return selectedQualDesc ? (
+                    <p className='mt-1.5 text-caption text-text-secondary'>
+                      {selectedQualDesc}
+                    </p>
+                  ) : null;
+                })()}
+              </div>
 
               <Button
                 type='submit'
@@ -749,15 +771,15 @@ export default function DepartmentCreateAssignment({
         ) : (
           <>
           <div className='hidden md:block'>
-          <TableContainer className='rounded-none border-0'>
+          <TableContainer className='max-h-[32rem] overflow-y-auto rounded-none border-0'>
             <Table aria-label='Department teaching loads'>
               <THead>
                 <TR>
-                  <TH>Professor</TH>
-                  <TH>Subject</TH>
-                  <TH>Section</TH>
-                  <TH>Meetings</TH>
-                  <TH className='text-right'>Actions</TH>
+                  <TH className='sticky top-0 z-10 bg-surface-tertiary'>Professor</TH>
+                  <TH className='sticky top-0 z-10 bg-surface-tertiary'>Subject</TH>
+                  <TH className='sticky top-0 z-10 bg-surface-tertiary'>Section</TH>
+                  <TH className='sticky top-0 z-10 bg-surface-tertiary'>Meetings</TH>
+                  <TH className='sticky top-0 z-10 bg-surface-tertiary text-right'>Actions</TH>
                 </TR>
               </THead>
               <TBody>
@@ -963,20 +985,32 @@ export default function DepartmentCreateAssignment({
               </option>
             ))}
           </SelectField>
-          <SelectField
-            id='load-subject'
-            label='Subject'
-            value={loadSubjectId}
-            onChange={(e) => setLoadSubjectId(e.target.value)}
-            required
-          >
-            <option value=''>Select subject…</option>
-            {subjects.map((subj) => (
-              <option key={subj.id} value={String(subj.id)}>
-                {subj.code} – {subj.title}
-              </option>
-            ))}
-          </SelectField>
+          <div>
+            <SelectField
+              id='load-subject'
+              label='Subject'
+              value={loadSubjectId}
+              onChange={(e) => setLoadSubjectId(e.target.value)}
+              required
+            >
+              <option value=''>Select subject…</option>
+              {subjects.map((subj) => (
+                <option key={subj.id} value={String(subj.id)}>
+                  {subj.code} – {subj.title}
+                </option>
+              ))}
+            </SelectField>
+            {(() => {
+              const selectedLoadDesc = subjects
+                .find((subj) => String(subj.id) === loadSubjectId)
+                ?.description?.trim();
+              return selectedLoadDesc ? (
+                <p className='mt-1.5 text-caption text-text-secondary'>
+                  {selectedLoadDesc}
+                </p>
+              ) : null;
+            })()}
+          </div>
           <SelectField
             id='load-section'
             label='Section'
@@ -996,10 +1030,13 @@ export default function DepartmentCreateAssignment({
               id='load-mode'
               label='Meeting mode'
               value={loadMode}
-              onChange={(e) => setLoadMode(e.target.value as 'sync' | 'lab')}
+              onChange={(e) =>
+                setLoadMode(e.target.value as 'sync' | 'lab' | 'async')
+              }
             >
               <option value='sync'>Synchronous (Lecture)</option>
               <option value='lab'>Laboratory</option>
+              <option value='async'>Asynchronous (Online)</option>
             </SelectField>
             <TextField
               id='load-duration'

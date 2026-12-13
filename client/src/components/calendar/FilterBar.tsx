@@ -63,6 +63,22 @@ export function FilterBar({
         </div>
         <div className='flex flex-col gap-2'>
           <label className='text-xs font-medium text-text-tertiary uppercase tracking-wide'>
+            Program
+          </label>
+          <Select
+            aria-label='Program'
+            value={selectedDepartment || 'all'}
+            onValueChange={onDepartmentChange}
+            className='h-9 sm:h-10 rounded-lg border-border text-xs'
+          >
+            <option value='all'>All Programs</option>
+            {departments.map((d) => (
+              <option key={d.id} value={d.id}>{d.name}</option>
+            ))}
+          </Select>
+        </div>
+        <div className='flex flex-col gap-2'>
+          <label className='text-xs font-medium text-text-tertiary uppercase tracking-wide'>
             Section
           </label>
           <Select
@@ -122,26 +138,6 @@ export function FilterBar({
             <option value='all'>All Rooms</option>
             {rooms.map((r) => (
               <option key={r.id} value={String(r.id)}>{r.name}</option>
-            ))}
-          </Select>
-        </div>
-        <div
-          className={`flex flex-col gap-2 ${
-            showMore ? '' : 'hidden md:flex'
-          }`}
-        >
-          <label className='text-xs font-medium text-text-tertiary uppercase tracking-wide'>
-            Department
-          </label>
-          <Select
-            aria-label='Department'
-            value={selectedDepartment || 'all'}
-            onValueChange={onDepartmentChange}
-            className='h-9 sm:h-10 rounded-lg border-border text-xs'
-          >
-            <option value='all'>All Departments</option>
-            {departments.map((d) => (
-              <option key={d.id} value={d.id}>{d.name}</option>
             ))}
           </Select>
         </div>

@@ -362,6 +362,9 @@ class ProfessorPreferenceSerializer(serializers.ModelSerializer):
     professor_name = serializers.CharField(source="professor.user.get_full_name", read_only=True)
     subject_code = serializers.CharField(source="subject.code", read_only=True)
     subject_title = serializers.CharField(source="subject.title", read_only=True)
+    subject_description = serializers.CharField(
+        source="subject.description", read_only=True, default=""
+    )
     section_name = serializers.CharField(
         source="section.name", read_only=True, allow_null=True
     )
@@ -381,6 +384,7 @@ class ProfessorPreferenceSerializer(serializers.ModelSerializer):
             "subject",
             "subject_code",
             "subject_title",
+            "subject_description",
             "section",
             "section_name",
             "term",
@@ -407,6 +411,7 @@ class ProfessorPreferenceSerializer(serializers.ModelSerializer):
             "department_id",
             "subject_code",
             "subject_title",
+            "subject_description",
             "section_name",
             "term",
             "term_code",
@@ -463,6 +468,9 @@ class ProfessorPreferenceListSerializer(serializers.ModelSerializer):
     professor_name = serializers.CharField(source="professor.user.get_full_name", read_only=True)
     subject_code = serializers.CharField(source="subject.code", read_only=True)
     subject_title = serializers.CharField(source="subject.title", read_only=True)
+    subject_description = serializers.CharField(
+        source="subject.description", read_only=True, default=""
+    )
     section_name = serializers.CharField(
         source="section.name", read_only=True, allow_null=True
     )
@@ -479,6 +487,7 @@ class ProfessorPreferenceListSerializer(serializers.ModelSerializer):
             "subject",
             "subject_code",
             "subject_title",
+            "subject_description",
             "section",
             "section_name",
             "term",

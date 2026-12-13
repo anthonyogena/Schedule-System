@@ -1768,44 +1768,11 @@ export default function RegistrarScheduleManagementPage() {
           </div>
         </CardHeader>
         <CardBody className='space-y-4'>
-          <div className='flex flex-wrap gap-4'>
-            <SelectField
-              id='schedule-algorithm'
-              label='Algorithm'
-              containerClassName='basis-[calc(50%-0.5rem)] min-w-0 sm:flex-1 sm:basis-0'
-              value={algorithm}
-              onChange={(event) => {
-                const next = event.target.value as typeof algorithm;
-                setAlgorithm(next);
-                if (next === 'min_conflicts') setTimeLimitS(10);
-              }}
-            >
-              <option value='greedy'>Greedy</option>
-              <option value='min_conflicts'>Min conflicts</option>
-              <option value='backtracking'>Backtracking</option>
-            </SelectField>
-
-            <SelectField
-              id='schedule-time-limit'
-              label='Time limit'
-              containerClassName='basis-[calc(50%-0.5rem)] min-w-0 sm:flex-1 sm:basis-0'
-              value={timeLimitS ?? ''}
-              onChange={(event) =>
-                setTimeLimitS(event.target.value ? Number(event.target.value) : null)
-              }
-            >
-              <option value='10'>10 seconds</option>
-              <option value='30'>30 seconds</option>
-              <option value='60'>60 seconds</option>
-              <option value='120'>120 seconds</option>
-              <option value='300'>300 seconds</option>
-              <option value='600'>600 seconds</option>
-            </SelectField>
-
+          <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3'>
             <SelectField
               id='schedule-term'
               label='Academic term'
-              containerClassName='basis-[calc(50%-0.5rem)] min-w-0 sm:flex-1 sm:basis-0'
+              containerClassName='min-w-0'
               value={effectiveTermId ?? ''}
               onChange={(event) =>
                 setSelectedTermId(
@@ -1825,7 +1792,7 @@ export default function RegistrarScheduleManagementPage() {
             <SelectField
               id='schedule-department'
               label='Department scope'
-              containerClassName='basis-[calc(50%-0.5rem)] min-w-0 sm:flex-1 sm:basis-0'
+              containerClassName='min-w-0'
               value={selectedDepartmentId ?? ''}
               onChange={(event) =>
                 setSelectedDepartmentId(
@@ -1844,7 +1811,7 @@ export default function RegistrarScheduleManagementPage() {
             <SelectField
               id='schedule-import-batch'
               label='Dataset / imported file'
-              containerClassName='basis-[calc(50%-0.5rem)] min-w-0 sm:flex-1 sm:basis-0'
+              containerClassName='min-w-0'
               value={selectedImportBatchId ?? ''}
               onChange={(event) =>
                 setSelectedImportBatchId(
@@ -1865,7 +1832,40 @@ export default function RegistrarScheduleManagementPage() {
                 ))}
             </SelectField>
 
-            <div className='flex basis-[calc(50%-0.5rem)] items-end min-w-0 sm:flex-1 sm:basis-0'>
+            <SelectField
+              id='schedule-algorithm'
+              label='Algorithm'
+              containerClassName='min-w-0'
+              value={algorithm}
+              onChange={(event) => {
+                const next = event.target.value as typeof algorithm;
+                setAlgorithm(next);
+                if (next === 'min_conflicts') setTimeLimitS(10);
+              }}
+            >
+              <option value='greedy'>Greedy</option>
+              <option value='min_conflicts'>Min conflicts</option>
+              <option value='backtracking'>Backtracking</option>
+            </SelectField>
+
+            <SelectField
+              id='schedule-time-limit'
+              label='Time limit'
+              containerClassName='min-w-0'
+              value={timeLimitS ?? ''}
+              onChange={(event) =>
+                setTimeLimitS(event.target.value ? Number(event.target.value) : null)
+              }
+            >
+              <option value='10'>10 seconds</option>
+              <option value='30'>30 seconds</option>
+              <option value='60'>60 seconds</option>
+              <option value='120'>120 seconds</option>
+              <option value='300'>300 seconds</option>
+              <option value='600'>600 seconds</option>
+            </SelectField>
+
+            <div className='flex min-w-0 items-end'>
               <Button
                 onClick={handleGenerate}
                 loading={generateSchedule.isPending}

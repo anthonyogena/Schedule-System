@@ -2151,6 +2151,7 @@ class ProfessorProfileView(APIView):
                     "id": a.subject.id,
                     "code": a.subject.code,
                     "title": a.subject.title,
+                    "description": a.subject.description or "",
                     "units": a.subject.units,
                 },
                 "section": {
@@ -2247,6 +2248,7 @@ class ProfessorScheduleView(APIView):
                 "subject": {
                     "code": c.assignment.subject.code,
                     "title": c.assignment.subject.title,
+                    "description": c.assignment.subject.description or "",
                 },
                 "section": {
                     "name": c.assignment.section.name,
@@ -2618,6 +2620,7 @@ class PublicTermScheduleView(APIView):
                 "subject": {
                     "code": c.assignment.subject.code,
                     "title": c.assignment.subject.title,
+                    "description": c.assignment.subject.description or "",
                 },
                 "section": {
                     "id": c.assignment.section.id,
@@ -2778,6 +2781,7 @@ class PublicSectionScheduleView(APIView):
                 "subject": {
                     "code": c.assignment.subject.code,
                     "title": c.assignment.subject.title,
+                    "description": c.assignment.subject.description or "",
                 },
                 "room": {
                     "id": c.room.id,

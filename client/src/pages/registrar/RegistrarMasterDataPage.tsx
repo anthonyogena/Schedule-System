@@ -709,7 +709,7 @@ export default function RegistrarMasterDataPage() {
 
   return (
     <section className='w-full max-w-7xl px-0 py-0 md:px-6 md:py-6'>
-      <div className='flex flex-col gap-3 mb-6 sm:flex-row sm:items-center sm:justify-between'>
+      <div className='mb-6 space-y-4'>
         <div>
           <h1 className='text-h2 text-text-primary'>
             Master Data
@@ -719,7 +719,7 @@ export default function RegistrarMasterDataPage() {
             curriculum and academic terms.
           </p>
         </div>
-        <div className='flex flex-nowrap gap-2 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible md:pb-0'>
+        <div className='flex flex-nowrap gap-2 overflow-x-auto pb-1'>
           {[
             'Departments',
             'Professors',
@@ -733,7 +733,7 @@ export default function RegistrarMasterDataPage() {
               key={t}
               type='button'
               onClick={() => selectTab(t as Tab)}
-              className={`shrink-0 whitespace-nowrap rounded-control border px-4 py-3 text-sm font-medium transition ${
+              className={`shrink-0 whitespace-nowrap rounded-control border px-3.5 py-2.5 text-sm font-medium transition ${
                 isActive(t as Tab)
                   ? 'border-apple-green-300 bg-apple-green-100 text-apple-green-700'
                   : 'border-border bg-surface text-text-secondary hover:bg-surface-secondary hover:text-text-primary'
@@ -811,12 +811,12 @@ export default function RegistrarMasterDataPage() {
                 )}
                 {tab === 'Professors' && (
                   <>
-                    <th className='px-4 py-3'>Name</th>
+                    <th className='min-w-[180px] whitespace-nowrap px-4 py-3'>Name</th>
                     <th className='px-4 py-3'>Email</th>
                     <th className='px-4 py-3'>Role</th>
                     <th className='px-4 py-3'>Department</th>
-                    <th className='px-4 py-3 text-right'>Max Daily</th>
-                    <th className='px-4 py-3 text-right'>Max Consecutive</th>
+                    <th className='whitespace-nowrap px-4 py-3 text-center'>Daily Limit (hrs)</th>
+                    <th className='whitespace-nowrap px-4 py-3 text-center'>Continuous Limit (hrs)</th>
                     <th className='px-4 py-3'>Active</th>
                   </>
                 )}
@@ -922,13 +922,13 @@ export default function RegistrarMasterDataPage() {
                     )}
 {tab === 'Professors' && (
                       <>
-                        <td className='px-4 py-3 text-text-primary truncate font-medium'>
+                        <td className='min-w-[180px] whitespace-nowrap px-4 py-3 font-medium text-text-primary'>
                           {String(row.full_name ?? '')}
                         </td>
                         <td className='px-4 py-3 text-text-tertiary truncate'>
                           {String(row.email ?? '')}
                         </td>
-                        <td className='px-4 py-3 text-text-secondary'>
+                        <td className='whitespace-nowrap px-4 py-3 text-text-secondary'>
                           <span className={`inline-flex items-center px-2 py-1 rounded-full text-caption font-medium ${
                             row.is_staff ? 'bg-apple-green-50 text-apple-green-700' :
                             row.is_department_head ? 'bg-apple-green-50 text-apple-green-700' :
@@ -940,13 +940,13 @@ export default function RegistrarMasterDataPage() {
                         <td className='px-4 py-3 text-text-secondary truncate'>
                           {String(row.department_name ?? '—')}
                         </td>
-                        <td className='px-4 py-3 text-text-secondary text-right font-mono'>
+                        <td className='px-4 py-3 text-center font-mono tabular-nums text-text-secondary'>
                           {String(row.max_daily_hours ?? '—')}
                         </td>
-                        <td className='px-4 py-3 text-text-secondary text-right font-mono'>
+                        <td className='px-4 py-3 text-center font-mono tabular-nums text-text-secondary'>
                           {String(row.max_consecutive ?? '—')}
                         </td>
-                        <td className='px-4 py-3'>
+                        <td className='whitespace-nowrap px-4 py-3'>
                           <button
                             type='button'
                             onClick={(e) => {

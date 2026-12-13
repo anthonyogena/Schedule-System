@@ -12,8 +12,16 @@ import {
   PageHeader,
   SegmentedControl,
   SelectField,
+  Table,
+  TableContainer,
+  TBody,
+  TD,
+  TH,
+  THead,
+  TR,
 } from '../../components/ui';
-import type { Schedule } from '../../types/Types';
+import { ClassDetailModal } from '../../components/calendar/ClassDetailModal';
+import type { PublicClass, Schedule } from '../../types/Types';
 import {
   assignOverlapLanes,
   formatHour,
@@ -42,6 +50,53 @@ const isAsynchronous = (schedule: Schedule) =>
 const cleanProfessorName = (name?: string | null) =>
   (name ?? '').replace(/^demo_/, '').trim();
 
+const programForSchedule = (schedule: Schedule) =>
+  (schedule.section_program ?? '').trim().toUpperCase() ||
+  schedule.section_name.trim().match(/^[A-Za-z]+/)?.[0]?.toUpperCase() ||
+  '';
+
+const splitSubject = (label: string) => {
+  const parts = label.split(' - ');
+  return {
+    code: parts[0] ?? label,
+    title: parts.slice(1).join(' - '),
+  };
+};
+
+function toPublicClass(schedule: Schedule): PublicClass {
+  const { code, title } = splitSubject(schedule.subject_label);
+  return {
+    id: schedule.id,
+    day: schedule.day,
+    day_name: schedule.day_display,
+    start_time: schedule.start_time,
+    end_time: schedule.end_time ?? schedule.start_time,
+    duration_slots: schedule.duration_slots,
+    subject: {
+      code,
+      title,
+      description: schedule.subject_description ?? '',
+    },
+    section: {
+      id: schedule.section_id,
+      name: schedule.section_name,
+      program: schedule.section_program ?? null,
+      year_level: null,
+    },
+    room: schedule.room_name
+      ? { id: schedule.room ?? 0, name: schedule.room_name, building: '' }
+      : null,
+    professor: {
+      id: schedule.prof_id,
+      name: cleanProfessorName(schedule.prof_name) || 'Unassigned',
+      department: schedule.department_name ?? null,
+    },
+    mode: schedule.mode,
+    mode_display: schedule.mode_display,
+    department_name: schedule.department_name ?? null,
+  };
+}
+
 export default function TeacherSchedulesPage({
   isDepartmentHeadView = false,
 }: {
@@ -67,9 +122,15 @@ export default function TeacherSchedulesPage({
     : 'personal';
 
   const [dayFilter, setDayFilter] = useState<DayFilter>('all');
+  const [programFilter, setProgramFilter] = useState<string>('');
   const [sectionFilter, setSectionFilter] = useState<string>('');
+  const [selectedSchedule, setSelectedSchedule] = useState<Schedule | null>(null);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(() =>
-    typeof window !== 'undefined' && window.innerWidth < 768 ? 'list' : 'grid'
+    isDepartmentHeadView
+      ? 'list'
+      : typeof window !== 'undefined' && window.innerWidth < 768
+        ? 'list'
+        : 'grid'
   );
   const gridRef = useRef<HTMLDivElement>(null);
 
@@ -94,24 +155,42 @@ export default function TeacherSchedulesPage({
     [resolvedSchedules]
   );
 
+  const programOptions = useMemo(() => {
+    const programs = new Set<string>();
+    for (const schedule of sortedSchedules) {
+      const prog = programForSchedule(schedule);
+      if (prog) programs.add(prog);
+    }
+    return Array.from(programs).sort((a, b) => a.localeCompare(b));
+  }, [sortedSchedules]);
+
   const sectionOptions = useMemo(() => {
     const map = new Map<number, string>();
     for (const schedule of sortedSchedules) {
+      if (programFilter && programForSchedule(schedule) !== programFilter) {
+        continue;
+      }
       if (schedule.section_id && schedule.section_name) {
         map.set(schedule.section_id, schedule.section_name);
       }
     }
     return Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1]));
-  }, [sortedSchedules]);
+  }, [sortedSchedules, programFilter]);
 
   const scopedSchedules = useMemo(
     () =>
-      effectiveScope === 'department' && sectionFilter
-        ? sortedSchedules.filter(
-            (schedule) => String(schedule.section_id) === sectionFilter
-          )
+      effectiveScope === 'department'
+        ? sortedSchedules.filter((schedule) => {
+            if (programFilter && programForSchedule(schedule) !== programFilter) {
+              return false;
+            }
+            if (sectionFilter && String(schedule.section_id) !== sectionFilter) {
+              return false;
+            }
+            return true;
+          })
         : sortedSchedules,
-    [sortedSchedules, effectiveScope, sectionFilter]
+    [sortedSchedules, effectiveScope, programFilter, sectionFilter]
   );
 
   const filteredSchedules = useMemo(
@@ -124,23 +203,14 @@ export default function TeacherSchedulesPage({
     [scopedSchedules, dayFilter]
   );
 
-  const synchronousSchedules = useMemo(
-    () => filteredSchedules.filter((schedule) => !isAsynchronous(schedule)),
-    [filteredSchedules]
-  );
   const gridLanes = useMemo(
-    () => assignOverlapLanes(synchronousSchedules),
-    [synchronousSchedules]
-  );
-
-  const asynchronousSchedules = useMemo(
-    () => filteredSchedules.filter((schedule) => isAsynchronous(schedule)),
+    () => assignOverlapLanes(filteredSchedules),
     [filteredSchedules]
   );
 
   const { startHour, endHour } = useMemo(
-    () => timetableRange(synchronousSchedules),
-    [synchronousSchedules]
+    () => timetableRange(filteredSchedules),
+    [filteredSchedules]
   );
 
   const hours = useMemo(
@@ -163,7 +233,15 @@ export default function TeacherSchedulesPage({
 
   useEffect(() => {
     gridRef.current?.scrollTo({ top: 0, left: 0 });
-  }, [schedules, dayFilter, sectionFilter, effectiveScope, startHour, endHour]);
+  }, [
+    schedules,
+    dayFilter,
+    programFilter,
+    sectionFilter,
+    effectiveScope,
+    startHour,
+    endHour,
+  ]);
 
   const activeTerm = (terms ?? []).find((term) => term.is_active);
   const termLabel = activeTerm?.name ?? 'No active term';
@@ -201,8 +279,10 @@ export default function TeacherSchedulesPage({
               value={effectiveScope}
               onChange={(next) => {
                 setViewScope(next);
+                setProgramFilter('');
                 setSectionFilter('');
                 setDayFilter('all');
+                setViewMode(next === 'department' ? 'list' : 'grid');
               }}
             />
           ) : undefined
@@ -231,21 +311,45 @@ export default function TeacherSchedulesPage({
             <div className='space-y-3 rounded-card border border-border bg-surface p-3 sm:p-4'>
               <div className='flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between'>
                 {effectiveScope === 'department' ? (
-                  <SelectField
-                    id='dept-schedule-section'
-                    label='Section'
-                    value={sectionFilter}
-                    onValueChange={(value) => setSectionFilter(value)}
-                    containerClassName='w-full sm:max-w-xs'
-                    className='max-sm:h-9'
-                  >
-                    <option value=''>All Sections</option>
-                    {sectionOptions.map(([id, name]) => (
-                      <option key={id} value={String(id)}>
-                        {name}
-                      </option>
-                    ))}
-                  </SelectField>
+                  <div className='flex flex-col gap-3 sm:flex-row sm:items-end'>
+                    <SelectField
+                      id='dept-schedule-program'
+                      label='Program'
+                      value={programFilter}
+                      onValueChange={(value) => {
+                        setProgramFilter(value);
+                        setSectionFilter('');
+                        setViewMode('list');
+                      }}
+                      containerClassName='w-full sm:w-40'
+                      className='max-sm:h-9'
+                    >
+                      <option value=''>All Programs</option>
+                      {programOptions.map((program) => (
+                        <option key={program} value={program}>
+                          {program}
+                        </option>
+                      ))}
+                    </SelectField>
+                    <SelectField
+                      id='dept-schedule-section'
+                      label='Section'
+                      value={sectionFilter}
+                      onValueChange={(value) => {
+                        setSectionFilter(value);
+                        setViewMode(value === '' ? 'list' : 'grid');
+                      }}
+                      containerClassName='w-full sm:w-56'
+                      className='max-sm:h-9'
+                    >
+                      <option value=''>All Sections</option>
+                      {sectionOptions.map(([id, name]) => (
+                        <option key={id} value={String(id)}>
+                          {name}
+                        </option>
+                      ))}
+                    </SelectField>
+                  </div>
                 ) : (
                   <p className='text-body-sm text-text-secondary'>
                     Showing {filteredSchedules.length} personal class
@@ -265,9 +369,20 @@ export default function TeacherSchedulesPage({
                         <LayoutGrid size={15} aria-hidden='true' />
                       )
                     }
-                    onClick={() =>
-                      setViewMode((prev) => (prev === 'grid' ? 'list' : 'grid'))
-                    }
+                    onClick={() => {
+                      if (viewMode === 'list') {
+                        if (
+                          effectiveScope === 'department' &&
+                          !sectionFilter &&
+                          sectionOptions.length > 0
+                        ) {
+                          setSectionFilter(String(sectionOptions[0][0]));
+                        }
+                        setViewMode('grid');
+                      } else {
+                        setViewMode('list');
+                      }
+                    }}
                   >
                     {viewMode === 'grid' ? 'List View' : 'Grid View'}
                   </Button>
@@ -292,20 +407,104 @@ export default function TeacherSchedulesPage({
             </div>
           )}
 
-          <div
-            className={
-              showCardView ? 'grid gap-3 md:grid-cols-2' : 'space-y-3 lg:hidden'
-            }
-          >
-            {filteredSchedules.length === 0 ? (
-              <EmptyState
-                icon={CalendarDays}
-                title='No classes match your filters'
-                description='Choose another section or day to see scheduled classes.'
-              />
-            ) : (
-              filteredSchedules.map((schedule) => (
-                <Card key={schedule.id} className='p-4'>
+          {filteredSchedules.length === 0 ? (
+            <EmptyState
+              icon={CalendarDays}
+              title='No classes match your filters'
+              description='Choose another program, section, or day to see scheduled classes.'
+            />
+          ) : (
+            <>
+              {showCardView && (
+                <div className='hidden md:block'>
+                  <TableContainer className='max-h-[32rem] overflow-y-auto'>
+                    <Table aria-label='Department schedule list'>
+                      <THead>
+                        <TR className='hover:bg-transparent'>
+                          <TH className='sticky top-0 z-10 bg-surface-tertiary'>Day</TH>
+                          <TH className='sticky top-0 z-10 bg-surface-tertiary'>Time</TH>
+                          <TH className='sticky top-0 z-10 bg-surface-tertiary'>Course</TH>
+                          <TH className='sticky top-0 z-10 bg-surface-tertiary'>Section</TH>
+                          {showProfInBlock && (
+                            <TH className='sticky top-0 z-10 bg-surface-tertiary'>Professor</TH>
+                          )}
+                          <TH className='sticky top-0 z-10 bg-surface-tertiary'>Room</TH>
+                          <TH className='sticky top-0 z-10 bg-surface-tertiary'>Mode</TH>
+                        </TR>
+                      </THead>
+                      <TBody>
+                        {filteredSchedules.map((schedule) => {
+                          const isAsync = isAsynchronous(schedule);
+                          const { code, title } = splitSubject(schedule.subject_label);
+                          return (
+                            <TR
+                              key={schedule.id}
+                              onClick={() => setSelectedSchedule(schedule)}
+                              className='cursor-pointer'
+                            >
+                              <TD className='whitespace-nowrap text-text-secondary'>
+                                {schedule.day_display}
+                              </TD>
+                              <TD className='whitespace-nowrap text-text-secondary'>
+                                {formatTime(schedule.start_time)}
+                                {schedule.end_time
+                                  ? ` – ${formatTime(schedule.end_time)}`
+                                  : ''}
+                              </TD>
+                              <TD>
+                                <p className='font-medium text-text-primary'>{code}</p>
+                                {title && (
+                                  <p className='max-w-[240px] truncate text-caption text-text-secondary'>
+                                    {title}
+                                  </p>
+                                )}
+                              </TD>
+                              <TD className='whitespace-nowrap text-text-secondary'>
+                                {schedule.section_name}
+                              </TD>
+                              {showProfInBlock && (
+                                <TD className='text-text-secondary'>
+                                  {cleanProfessorName(schedule.prof_name) || '—'}
+                                </TD>
+                              )}
+                              <TD className='whitespace-nowrap text-text-secondary'>
+                                {isAsync
+                                  ? 'Online / Async'
+                                  : schedule.room_name || 'Unassigned'}
+                              </TD>
+                              <TD>
+                                <Badge tone={isAsync ? 'neutral' : 'green'} size='sm'>
+                                  {schedule.mode_display}
+                                </Badge>
+                              </TD>
+                            </TR>
+                          );
+                        })}
+                      </TBody>
+                    </Table>
+                  </TableContainer>
+                </div>
+              )}
+
+              <div
+                className={
+                  showCardView ? 'space-y-3 md:hidden' : 'space-y-3 lg:hidden'
+                }
+              >
+                {filteredSchedules.map((schedule) => (
+                <Card
+                  key={schedule.id}
+                  className='cursor-pointer p-4 transition hover:border-apple-green-300'
+                  onClick={() => setSelectedSchedule(schedule)}
+                  role='button'
+                  tabIndex={0}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      setSelectedSchedule(schedule);
+                    }
+                  }}
+                >
                   <div className='flex flex-wrap items-start justify-between gap-2'>
                     <div className='min-w-0'>
                       <p className='text-body font-semibold text-text-primary'>
@@ -318,7 +517,9 @@ export default function TeacherSchedulesPage({
                           : ''}
                       </p>
                     </div>
-                    <Badge tone='green'>{schedule.mode_display}</Badge>
+                    <Badge tone={isAsynchronous(schedule) ? 'neutral' : 'green'}>
+                      {schedule.mode_display}
+                    </Badge>
                   </div>
 
                   <dl className='mt-3 grid grid-cols-2 gap-3 border-t border-border-light pt-3'>
@@ -366,17 +567,20 @@ export default function TeacherSchedulesPage({
                           Room
                         </dt>
                         <dd className='text-body-sm text-text-primary'>
-                          {schedule.room_name || 'Online / Asynchronous'}
+                          {isAsynchronous(schedule)
+                            ? 'Online / Async'
+                            : schedule.room_name || 'Online / Asynchronous'}
                         </dd>
                       </div>
                     </div>
                   </dl>
                 </Card>
-              ))
-            )}
-          </div>
+                ))}
+              </div>
+            </>
+          )}
 
-          {synchronousSchedules.length > 0 && !showCardView && (
+          {filteredSchedules.length > 0 && !showCardView && (
             <div
               ref={gridRef}
               className='hidden overflow-auto rounded-card border border-border bg-surface lg:block lg:max-h-[70vh]'
@@ -413,23 +617,31 @@ export default function TeacherSchedulesPage({
                     </div>
                   ))}
 
-                  {synchronousSchedules.map((schedule) => {
+                  {filteredSchedules.map((schedule) => {
                     const placement = placementFor(schedule, startHour);
                     const laneInfo = gridLanes.get(schedule) ?? {
                       lane: 0,
                       laneCount: 1,
                     };
                     const { isCompact, timeLabel: timeRange } = placement;
+                    const isAsync = isAsynchronous(schedule);
                     const profLabel = showProfInBlock
                       ? cleanProfessorName(schedule.prof_name)
                       : '';
+                    const roomLabel = isAsync
+                      ? 'Online / Async'
+                      : schedule.room_name ?? 'Online';
 
                     return (
-                      <div
+                      <button
                         key={schedule.id}
-                        className={`flex min-h-0 min-w-0 flex-col justify-between gap-1 overflow-hidden rounded-control border border-apple-green-300 bg-apple-green-50 p-1.5 leading-tight ${
-                          laneInfo.laneCount > 1 ? 'my-1' : 'm-1'
-                        }`}
+                        type='button'
+                        onClick={() => setSelectedSchedule(schedule)}
+                        className={`flex min-h-0 min-w-0 flex-col justify-between gap-1 overflow-hidden rounded-control border p-1.5 text-left leading-tight transition hover:brightness-95 ${
+                          isAsync
+                            ? 'border-indigo-300 bg-indigo-50 text-indigo-900'
+                            : 'border-apple-green-300 bg-apple-green-50 text-apple-green-900'
+                        } ${laneInfo.laneCount > 1 ? 'my-1' : 'm-1'}`}
                         style={{
                           gridColumn: placement.dayColumn,
                           gridRow: `${placement.startRow} / span ${placement.rowSpan}`,
@@ -444,33 +656,51 @@ export default function TeacherSchedulesPage({
                         }}
                         title={`${schedule.subject_label} · Section ${schedule.section_name}${
                           profLabel ? ` · ${profLabel}` : ''
-                        } · ${timeRange} · ${schedule.room_name ?? 'Online'}`}
+                        } · ${timeRange} · ${roomLabel}`}
                       >
                         <div className='min-h-0 min-w-0'>
                           <div className='flex items-start justify-between gap-1'>
-                            <p className='line-clamp-2 text-[11px] font-semibold leading-tight text-apple-green-900'>
+                            <p
+                              className={`line-clamp-2 text-[11px] font-semibold leading-tight ${
+                                isAsync ? 'text-indigo-900' : 'text-apple-green-900'
+                              }`}
+                            >
                               {schedule.subject_label}
                             </p>
-                            <span className='shrink-0 text-[11px] font-medium leading-tight text-apple-green-700'>
+                            <span
+                              className={`shrink-0 text-[11px] font-medium leading-tight ${
+                                isAsync ? 'text-indigo-700' : 'text-apple-green-700'
+                              }`}
+                            >
                               {schedule.mode_display}
                             </span>
                           </div>
-                          <p className='line-clamp-1 text-[11px] leading-tight text-apple-green-800'>
+                          <p
+                            className={`line-clamp-1 text-[11px] leading-tight ${
+                              isAsync ? 'text-indigo-800' : 'text-apple-green-800'
+                            }`}
+                          >
                             Section {schedule.section_name}
                             {profLabel ? ` · ${profLabel}` : ''}
                           </p>
                           {!isCompact && (
-                            <p className='line-clamp-2 text-[11px] leading-tight text-apple-green-700'>
-                              {schedule.room_name ?? 'Online'}
+                            <p
+                              className={`line-clamp-2 text-[11px] leading-tight ${
+                                isAsync ? 'text-indigo-700' : 'text-apple-green-700'
+                              }`}
+                            >
+                              {roomLabel}
                             </p>
                           )}
                         </div>
-                        <p className='line-clamp-1 text-[11px] font-medium leading-tight text-apple-green-900'>
-                          {isCompact
-                            ? `${timeRange} • ${schedule.room_name ?? 'Online'}`
-                            : timeRange}
+                        <p
+                          className={`line-clamp-1 text-[11px] font-medium leading-tight ${
+                            isAsync ? 'text-indigo-900' : 'text-apple-green-900'
+                          }`}
+                        >
+                          {isCompact ? `${timeRange} • ${roomLabel}` : timeRange}
                         </p>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -478,46 +708,10 @@ export default function TeacherSchedulesPage({
             </div>
           )}
 
-          {asynchronousSchedules.length > 0 && (
-            <Card className='p-4'>
-              <h2 className='text-h3 text-text-primary'>
-                Asynchronous Classes
-              </h2>
-              <p className='mt-1 text-body-sm text-text-secondary'>
-                No room or fixed class slot — these are completed online.
-              </p>
-              <ul className='mt-3 space-y-2'>
-                {asynchronousSchedules.map((schedule) => (
-                  <li
-                    key={schedule.id}
-                    className='rounded-control border border-border-light bg-surface-secondary p-3'
-                  >
-                    <div className='flex flex-wrap items-start justify-between gap-2'>
-                      <div className='min-w-0'>
-                        <p className='text-body-sm font-semibold text-text-primary'>
-                          {schedule.subject_label}
-                        </p>
-                        <p className='text-caption text-text-secondary'>
-                          Section {schedule.section_name}
-                          {showProfInBlock && schedule.prof_name
-                            ? ` · ${cleanProfessorName(schedule.prof_name)}`
-                            : ''}
-                        </p>
-                      </div>
-                      <Badge tone='neutral'>{schedule.mode_display}</Badge>
-                    </div>
-                    <p className='mt-1 text-caption text-text-tertiary'>
-                      {schedule.day_display} ·{' '}
-                      {formatTime(schedule.start_time)}
-                      {schedule.end_time
-                        ? ` – ${formatTime(schedule.end_time)}`
-                        : ''}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
+          <ClassDetailModal
+            cls={selectedSchedule ? toPublicClass(selectedSchedule) : null}
+            onClose={() => setSelectedSchedule(null)}
+          />
         </>
       )}
     </section>
