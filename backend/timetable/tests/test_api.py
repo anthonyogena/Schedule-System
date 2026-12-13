@@ -468,8 +468,9 @@ class ScheduleGenerateTests(ApiTestCase):
         self.assertTrue(response.data["relaxed_options"])
         self.assertEqual(
             response.data["relaxed_options"][0]["labels"],
-            ["Exceeds consecutive limit"],
+            [f"Prof. {self.prof} — exceeds consecutive hours"],
         )
+        self.assertIn(f"Prof. {self.prof}", data["unplaced"][0]["reason"])
 
     def _add_alternate(self, username, qualified=False, subject=None):
         user = User.objects.create_user(username=username, password="pass12345")

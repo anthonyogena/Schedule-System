@@ -742,7 +742,7 @@ class ScheduleGenerateFromPublishedView(APIView):
 
 @extend_schema(tags=["schedules"])
 class ScheduleRunListView(ListAPIView):
-    permission_classes = [IsRegistrar]
+    permission_classes = [IsRegistrar | IsDepartmentHead]
     queryset = ScheduleRun.objects.prefetch_related("classes").all()
     serializer_class = ScheduleRunSerializer
 
@@ -1361,7 +1361,7 @@ class ScheduleRunUnplacedResolveView(APIView):
                     return Response(
                         {
                             "error": (
-                                "That professor already teaches this subject "
+                                f"Prof. {new_prof} already teaches this subject "
                                 "for this section."
                             )
                         },
@@ -1371,8 +1371,8 @@ class ScheduleRunUnplacedResolveView(APIView):
                     return Response(
                         {
                             "error": (
-                                "This assignment already has placed meetings; "
-                                "reassigning would move them too."
+                                f"Prof. {assignment.prof}'s assignment already has "
+                                "placed meetings; reassigning would move them too."
                             )
                         },
                         status=status.HTTP_400_BAD_REQUEST,

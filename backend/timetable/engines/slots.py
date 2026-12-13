@@ -140,6 +140,10 @@ def cap_breaches(
     Used by the Resolve modal so an intentional override is clearly labelled.
     """
     labels: List[str] = []
+    raw_name = (meeting.prof_label or "").strip()
+    if raw_name.startswith("demo_"):
+        raw_name = raw_name[len("demo_"):]
+    prof_display = f"Prof. {raw_name}" if raw_name else "Unassigned professor"
     duration = minutes(scenario, meeting.duration_slots)
     day_start = scenario.day_ranges[day][0]
     used = _daily_used(scenario, placed)
@@ -148,7 +152,7 @@ def cap_breaches(
         used[(meeting.prof_id, day)] + duration
         > scenario.max_daily_hours(meeting.prof_id) * 60
     ):
-        labels.append("Exceeds daily hour limit")
+        labels.append(f"{prof_display} — exceeds daily hour limit")
 
     meeting_map = scenario.meeting_map()
     occupied: set[int] = set()
@@ -172,7 +176,7 @@ def cap_breaches(
     if (run_end - run_start) * scenario.slot_minutes > (
         scenario.max_consecutive(meeting.prof_id) * 60
     ):
-        labels.append("Exceeds consecutive limit")
+        labels.append(f"{prof_display} — exceeds consecutive hours")
 
     return labels
 

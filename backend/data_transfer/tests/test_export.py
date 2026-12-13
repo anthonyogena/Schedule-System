@@ -249,4 +249,101 @@ class ScheduleExportTests(ExportTestCase):
         self.assertEqual(data[7], "R101")
         self.assertEqual(data[8], "Synchronous")
 
+    def test_registrar_can_filter_xlsx_and_pdf_by_department(self):
+        other_dept = Department.objects.create(name="Business Administration")
+        other_user = User.objects.create_user(
+            username="prof_ba", password="pass12345"
+        )
+        other_prof = Professors.objects.create(
+            user=other_user, department=other_dept
+        )
+        other_subj = Subject.objects.create(
+            code="BA101", title="Management", units=3
+        )
+        other_sec = Section.objects.create(name="BSBA-1A", headcount=30)
+        other_assign = Assignment.objects.create(
+            prof=other_prof, subject=other_subj, section=other_sec
+        )
+        ScheduledClass.objects.create(
+            run=self.run,
+            assignment=other_assign,
+            room=self.room,
+            day=1,
+            start_time="10:00",
+            duration_slots=2,
+            mode="sync",
+        )
+
+        self.auth(self.reg_token)
+        xlsx_resp = self.client.get(f"{self.url}?department={self.dept.pk}")
+        self.assertEqual(xlsx_resp.status_code, 200)
+        self.assertIn(f"schedule_run_{self.run.pk}_cs.xlsx", xlsx_resp["Content-Disposition"])
+        wb = self._read_xlsx(xlsx_resp)
+        rows = list(wb.active.iter_rows(values_only=True))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1][3], "CS101")
+
+        pdf_url = f"/api/data_transfer/schedules/{self.run.pk}.pdf"
+        pdf_resp = self.client.get(f"{pdf_url}?department={other_dept.pk}")
+        self.assertEqual(pdf_resp.status_code, 200)
+        self.assertIn(
+            f"schedule_run_{self.run.pk}_business-administration.pdf",
+            pdf_resp["Content-Disposition"],
+        )
+        reader = PdfReader(BytesIO(b"".join(pdf_resp.streaming_content)))
+        text = "\n".join(page.extract_text() or "" for page in reader.pages)
+        self.assertIn("Business Administration", text)
+        self.assertIn("BA101", text)
+        self.assertNotIn("CS101", text)
+
+    def test_department_head_export_is_auto_scoped_to_own_department(self):
+        other_dept = Department.objects.create(name="Education")
+        other_user = User.objects.create_user(
+            username="prof_ed", password="pass12345"
+        )
+        other_prof = Professors.objects.create(
+            user=other_user, department=other_dept
+        )
+        other_subj = Subject.objects.create(
+            code="ED101", title="Pedagogy", units=3
+        )
+        other_sec = Section.objects.create(name="BSED-1A", headcount=30)
+        other_assign = Assignment.objects.create(
+            prof=other_prof, subject=other_subj, section=other_sec
+        )
+        ScheduledClass.objects.create(
+            run=self.run,
+            assignment=other_assign,
+            room=self.room,
+            day=2,
+            start_time="13:00",
+            duration_slots=2,
+            mode="sync",
+        )
+
+        dh_user = User.objects.create_user(
+            username="dh_cs", password="pass12345"
+        )
+        self.dept.head = dh_user
+        self.dept.save(update_fields=["head"])
+        dh_token = Token.objects.create(user=dh_user)
+
+        self.auth(dh_token)
+        # Even if the Department Head passes another department ID, backend enforces their own.
+        resp = self.client.get(f"{self.url}?department={other_dept.pk}")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn(f"schedule_run_{self.run.pk}_cs.xlsx", resp["Content-Disposition"])
+        wb = self._read_xlsx(resp)
+        rows = list(wb.active.iter_rows(values_only=True))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1][3], "CS101")
+
+    def test_invalid_department_filter_returns_400(self):
+        self.auth(self.reg_token)
+        pdf_url = f"/api/data_transfer/schedules/{self.run.pk}.pdf"
+        resp = self.client.get(f"{pdf_url}?department=not-an-int")
+        self.assertEqual(resp.status_code, 400)
+        resp2 = self.client.get(f"{pdf_url}?department=999999")
+        self.assertEqual(resp2.status_code, 400)
+
 

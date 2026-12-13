@@ -38,6 +38,14 @@ def _split_label(label: str):
     return code, title or code
 
 
+def _prof_display(prof_label: str) -> str:
+    """Format a professor label for error/reason messages."""
+    name = (prof_label or "").strip()
+    if name.startswith("demo_"):
+        name = name[len("demo_"):]
+    return f"Prof. {name}" if name else "Unassigned professor"
+
+
 def _meeting_from_assignment(
     assignment, mode, duration_slots, meeting_id, prof=None
 ) -> Meeting:
@@ -66,11 +74,12 @@ def describe_unplaced(scenario, meeting_ids):
         times = legal_time_slots(scenario, meeting, {})
         rooms = [] if _is_async(meeting) else legal_rooms(scenario, meeting)
 
+        prof_display = _prof_display(meeting.prof_label)
         if not _is_async(meeting) and not rooms:
             reason = (
-                "No laboratory room with enough capacity is available."
+                f"{prof_display} — no laboratory room with enough capacity is available."
                 if _is_lab(meeting)
-                else "No room with enough capacity is available."
+                else f"{prof_display} — no room with enough capacity is available."
             )
         elif not times:
             has_windows = any(
@@ -78,13 +87,12 @@ def describe_unplaced(scenario, meeting_ids):
                 for window in scenario.availability
             )
             reason = (
-                "No availability windows were submitted for this professor."
+                f"{prof_display} — no availability windows were submitted."
                 if not has_windows
-                else "Outside the professor's availability or daily/consecutive "
-                "limits."
+                else f"{prof_display} — outside availability or daily/consecutive limits."
             )
         else:
-            reason = "No conflict-free slot was found within the time limit."
+            reason = f"{prof_display} — no conflict-free slot was found within the time limit."
 
         code, title = _split_label(meeting.subject_label)
         entries.append(
@@ -359,12 +367,13 @@ def validate_slot(
     if prof is not None:
         scenario = _candidate_scenario(scenario, prof)
 
+    prof_display = _prof_display(meeting.prof_label)
     if (day, start) not in legal_time_slots(
         scenario, meeting, placed, ignore_caps=allow_caps
     ):
-        raise ValueError("That time is not available for this meeting.")
+        raise ValueError(f"{prof_display} — that time is not available for this meeting.")
     if not is_time_free(scenario, placed, meeting, day, start):
-        raise ValueError("That time conflicts with another class.")
+        raise ValueError(f"{prof_display} — that time conflicts with another class.")
     if _is_async(meeting):
         return None
 
@@ -373,7 +382,7 @@ def validate_slot(
     )
     room = next((candidate for candidate in rooms if candidate.id == room_id), None)
     if room is None:
-        raise ValueError("That room is not free for this meeting.")
+        raise ValueError(f"{prof_display} — that room is not free for this meeting.")
     return room
 
 

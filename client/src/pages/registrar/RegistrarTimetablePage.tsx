@@ -171,6 +171,10 @@ export default function RegistrarTimetablePage() {
   const [sectionFilter, setSectionFilter] = useState<number | null>(null);
   const [resolvingMeeting, setResolvingMeeting] =
     useState<UnplacedMeeting | null>(null);
+  const [showOnlyConflicts, setShowOnlyConflicts] = useState(false);
+  const [dismissedConflictSignature, setDismissedConflictSignature] = useState<
+    string | null
+  >(null);
 
   const { data: departmentsData } = useDepartments();
   const departments = departmentsData ?? [];
@@ -215,9 +219,20 @@ export default function RegistrarTimetablePage() {
     (total, entries) => total + entries.length,
     0
   );
+  const conflictSignature = `${runId ?? 'none'}:${conflictTotal}:${JSON.stringify(
+    conflicts ?? {}
+  )}`;
+  const conflictSchedules = campusScheduleList
+    .filter((schedule) => conflictingClassIds.has(schedule.id))
+    .sort(
+      (a, b) => a.day - b.day || a.start_time.localeCompare(b.start_time)
+    );
 
   const normalizedSearch = search.trim().toLowerCase();
   const searchedSchedules = scheduleList.filter((schedule) => {
+    if (showOnlyConflicts && !conflictingClassIds.has(schedule.id)) {
+      return false;
+    }
     if (sectionFilter !== null && schedule.section_id !== sectionFilter) {
       return false;
     }
@@ -369,8 +384,13 @@ export default function RegistrarTimetablePage() {
     });
   };
 
+  const selectedDepartment =
+    departments.find((department) => department.id === departmentFilter) ?? null;
+
   const handleExport = async (format: string) => {
-    if (!runId) {
+    const exportRunId =
+      runId ?? campusScheduleList[0]?.run ?? activeRun?.id ?? null;
+    if (!exportRunId) {
       setActionError('No schedule data available to export.');
       setExportOpen(false);
       return;
@@ -380,11 +400,23 @@ export default function RegistrarTimetablePage() {
     setExporting(true);
 
     try {
-      const blob = await exportScheduleMutation.mutateAsync({ runId, format });
+      const blob = await exportScheduleMutation.mutateAsync({
+        runId: exportRunId,
+        format,
+        departmentId: departmentFilter,
+      });
+      const deptSlug = selectedDepartment
+        ? selectedDepartment.name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '')
+        : '';
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = `timetable.${format}`;
+      anchor.download = deptSlug
+        ? `timetable-${deptSlug}.${format}`
+        : `timetable.${format}`;
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
@@ -404,6 +436,17 @@ export default function RegistrarTimetablePage() {
     setDayFilter('all');
     setDepartmentFilter(null);
     setSectionFilter(null);
+    setShowOnlyConflicts(false);
+  };
+
+  const toggleOnlyConflicts = () => {
+    if (!showOnlyConflicts) {
+      setSearch('');
+      setDayFilter('all');
+      setDepartmentFilter(null);
+      setSectionFilter(null);
+    }
+    setShowOnlyConflicts(!showOnlyConflicts);
   };
 
   if (isLoading) {
@@ -477,23 +520,70 @@ export default function RegistrarTimetablePage() {
         </Alert>
       )}
 
-      {conflictTotal > 0 && (
-        <Alert tone='danger' title='Timetable conflicts'>
-          <p>
-            {conflictTotal} conflict{conflictTotal === 1 ? '' : 's'} found in the
-            active run. Conflicting rows are highlighted below.
-          </p>
-          <ul className='mt-1 list-disc space-y-1 pl-4'>
-            {Object.entries(conflicts ?? {})
-              .filter(([, entries]) => entries.length > 0)
-              .map(([key, entries]) => (
-                <li key={key}>
-                  {CONFLICT_LABELS[key] ?? key}: {entries.length}
-                </li>
-              ))}
-          </ul>
-        </Alert>
-      )}
+      {conflictTotal > 0 &&
+        dismissedConflictSignature !== conflictSignature && (
+          <Alert
+            tone='danger'
+            title='Timetable conflicts'
+            action={
+              <IconButton
+                label='Dismiss conflicts'
+                size='sm'
+                onClick={() =>
+                  setDismissedConflictSignature(conflictSignature)
+                }
+              >
+                <X size={16} aria-hidden='true' />
+              </IconButton>
+            }
+          >
+            <p>
+              {conflictTotal} conflict{conflictTotal === 1 ? '' : 's'} found in
+              the active run. Conflicting rows are highlighted below.
+            </p>
+            <ul className='mt-1 list-disc space-y-1 pl-4'>
+              {Object.entries(conflicts ?? {})
+                .filter(([, entries]) => entries.length > 0)
+                .map(([key, entries]) => (
+                  <li key={key}>
+                    {CONFLICT_LABELS[key] ?? key}: {entries.length}
+                  </li>
+                ))}
+            </ul>
+            {conflictSchedules.length > 0 && (
+              <ul className='mt-2 max-h-48 space-y-1 overflow-y-auto pr-1'>
+                {conflictSchedules.map((schedule) => {
+                  const subject = splitSubject(schedule.subject_label);
+                  return (
+                    <li key={schedule.id} className='text-caption'>
+                      <span className='font-medium text-text-primary'>
+                        {subject.code}
+                      </span>{' '}
+                      · {schedule.section_name} ·{' '}
+                      {schedule.prof_name?.trim()
+                        ? cleanTeacherName(schedule.prof_name)
+                        : 'Unassigned professor'}
+                      <span className='block text-text-tertiary'>
+                        {schedule.day_display}{' '}
+                        {formatTime(schedule.start_time)}–
+                        {formatTime(schedule.end_time)}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <Button
+              size='sm'
+              variant='secondary'
+              className='mt-2 h-8 px-2 text-xs'
+              aria-pressed={showOnlyConflicts}
+              onClick={toggleOnlyConflicts}
+            >
+              {showOnlyConflicts ? 'Show all classes' : 'Show only conflicts'}
+            </Button>
+          </Alert>
+        )}
 
       {unplacedMeetings.length > 0 && (
         <Alert tone='warning' title='Unplaced classes'>
@@ -514,7 +604,11 @@ export default function RegistrarTimetablePage() {
                     {meeting.subject_code} — {meeting.subject_name}
                   </span>
                   <span className='block text-caption text-text-secondary'>
-                    {meeting.section_name} · {meeting.prof_label} · {meeting.hours}h
+                    {meeting.section_name} ·{' '}
+                    {meeting.prof_label?.trim()
+                      ? `Prof. ${cleanTeacherName(meeting.prof_label.trim())}`
+                      : 'Unassigned professor'}{' '}
+                    · {meeting.hours}h
                   </span>
                   <span className='block text-caption text-text-tertiary'>
                     {meeting.reason}
@@ -848,7 +942,11 @@ export default function RegistrarTimetablePage() {
           if (!exporting) setExportOpen(false);
         }}
         title='Export timetable'
-        description='Choose a format to download the current timetable.'
+        description={
+          selectedDepartment
+            ? `Exporting ${selectedDepartment.name}. Choose a format to download.`
+            : 'Exporting all departments. Choose a format to download.'
+        }
         size='sm'
         footer={
           <Button

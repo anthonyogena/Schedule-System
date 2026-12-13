@@ -242,6 +242,7 @@ export function useExportSchedule() {
     mutationFn: (params: {
       runId: number;
       format: string;
+      departmentId?: number | null;
     }) => scheduleService.exportSchedule(params),
   });
 }

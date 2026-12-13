@@ -1829,7 +1829,10 @@ export default function RegistrarScheduleManagementPage() {
                             {meeting.subject_code} — {meeting.subject_name}
                           </span>
                           <span className='block text-caption text-text-secondary'>
-                            {meeting.section_name}
+                            {meeting.section_name} ·{' '}
+                            {meeting.prof_label?.trim()
+                              ? `Prof. ${meeting.prof_label.trim().replace(/^demo_/, '')}`
+                              : 'Unassigned professor'}
                             {meeting.mode ? ` · ${meeting.mode}` : ''} ·{' '}
                             {meeting.hours}h
                           </span>

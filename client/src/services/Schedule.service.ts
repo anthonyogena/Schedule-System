@@ -564,9 +564,14 @@ class ScheduleService {
   async exportSchedule(params: {
     runId: number;
     format: string;
+    departmentId?: number | null;
   }): Promise<Blob> {
+    const query =
+      params.departmentId != null
+        ? `?department=${encodeURIComponent(String(params.departmentId))}`
+        : '';
     return apiBlob(
-      `${BASE_URL}/api/exports/schedules/${params.runId}.${params.format}`
+      `${BASE_URL}/api/exports/schedules/${params.runId}.${params.format}${query}`
     );
   }
 

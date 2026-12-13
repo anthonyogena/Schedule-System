@@ -6,6 +6,7 @@ import {
   CheckCircle,
   ClipboardList,
   Clock,
+  Download,
   Eye,
   Layers,
   Search,
@@ -20,7 +21,10 @@ import {
 } from '../../hooks/Professor.hooks';
 import {
   useDepartments,
+  useExportSchedule,
   useProfessorSubjects,
+  useScheduleRuns,
+  useTerms,
   useUpdateProfessorSubject,
 } from '../../hooks/Schedule.hooks';
 import type {
@@ -529,7 +533,65 @@ export default function DepartmentHeadDashboard() {
 
   const deptList = departments.data ?? [];
   const effectiveDeptId = selectedDeptId ?? deptList[0]?.id ?? null;
+  const effectiveDept =
+    deptList.find((dept) => dept.id === effectiveDeptId) ?? null;
   const profSubjectsQuery = useProfessorSubjects(effectiveDeptId ?? undefined);
+  const { data: terms } = useTerms();
+  const { data: scheduleRuns } = useScheduleRuns();
+  const exportScheduleMutation = useExportSchedule();
+  const [exportFormat, setExportFormat] = useState<'pdf' | 'xlsx' | null>(null);
+
+  const activeRunId = useMemo(() => {
+    const runs = scheduleRuns ?? [];
+    if (runs.length === 0) return null;
+    const activeTerm = (terms ?? []).find((t) => t.is_active);
+    if (activeTerm) {
+      const termRuns = runs.filter((r) => r.term === activeTerm.id);
+      if (termRuns.length > 0) {
+        return termRuns[0].id;
+      }
+    }
+    return runs[0].id;
+  }, [scheduleRuns, terms]);
+
+  const handleExportDepartmentSchedule = async (format: 'pdf' | 'xlsx') => {
+    if (!activeRunId) {
+      toast.addToast({
+        type: 'warning',
+        title: 'No generated schedule available to export',
+      });
+      return;
+    }
+    setExportFormat(format);
+    try {
+      const blob = await exportScheduleMutation.mutateAsync({
+        runId: activeRunId,
+        format,
+        departmentId: effectiveDeptId,
+      });
+      const deptSlug = effectiveDept
+        ? effectiveDept.name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '')
+        : 'department';
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `schedule-${deptSlug}.${format}`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.addToast({
+        type: 'error',
+        title: 'Failed to export department schedule',
+      });
+    } finally {
+      setExportFormat(null);
+    }
+  };
 
   const allItems = useMemo(
     () => (submissions ?? []).flatMap((submission) => submission.items),
@@ -757,6 +819,30 @@ export default function DepartmentHeadDashboard() {
       <PageHeader
         title='Department Head Dashboard'
         description='Review professor preferences, configure course delivery modality, and manage faculty assignments.'
+        actions={
+          <div className='flex items-center gap-2'>
+            <Button
+              size='sm'
+              variant='secondary'
+              icon={<Download size={14} aria-hidden='true' />}
+              loading={exportFormat === 'pdf'}
+              disabled={!activeRunId || exportFormat !== null}
+              onClick={() => handleExportDepartmentSchedule('pdf')}
+            >
+              Export PDF
+            </Button>
+            <Button
+              size='sm'
+              variant='secondary'
+              icon={<Download size={14} aria-hidden='true' />}
+              loading={exportFormat === 'xlsx'}
+              disabled={!activeRunId || exportFormat !== null}
+              onClick={() => handleExportDepartmentSchedule('xlsx')}
+            >
+              Export Excel
+            </Button>
+          </div>
+        }
       />
 
       <SegmentedControl

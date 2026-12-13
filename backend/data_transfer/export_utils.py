@@ -1,6 +1,7 @@
 from io import BytesIO, StringIO
 from copy import copy
 import csv
+from django.db.models import Q
 from openpyxl import Workbook
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
@@ -9,6 +10,7 @@ from reportlab.lib.units import cm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
 
 from timetable.models import ScheduledClass
+from timetable.services.auto_assign import programs_for_department
 
 
 def _professor_name(prof_user):
@@ -19,9 +21,9 @@ def _professor_name(prof_user):
     return name
 
 
-def get_schedule_queryset(run_obj):
+def get_schedule_queryset(run_obj, department=None):
     """Shared query logic for both data_transfer to prevent duplication."""
-    return (
+    qs = (
         ScheduledClass.objects
         .filter(run=run_obj)
         .select_related(
@@ -32,11 +34,18 @@ def get_schedule_queryset(run_obj):
         )
         .order_by("day", "start_time")
     )
+    if department is not None:
+        programs = programs_for_department(department.name)
+        qs = qs.filter(
+            Q(assignment__prof__department_id=department.id)
+            | Q(assignment__section__program__in=programs)
+        )
+    return qs
 
 
-def generate_schedule_excel(run_obj):
+def generate_schedule_excel(run_obj, department=None):
     """Generates an Excel workbook for the given schedule run."""
-    classes = get_schedule_queryset(run_obj)
+    classes = get_schedule_queryset(run_obj, department=department)
 
     wb = Workbook()
     ws = wb.active
@@ -75,9 +84,9 @@ def generate_schedule_excel(run_obj):
     return buf
 
 
-def generate_schedule_pdf(run_obj):
+def generate_schedule_pdf(run_obj, department=None):
     """Generates a landscape PDF matching the Excel column layout."""
-    classes = get_schedule_queryset(run_obj)
+    classes = get_schedule_queryset(run_obj, department=department)
     buf = BytesIO()
     
     doc = SimpleDocTemplate(
@@ -147,16 +156,24 @@ def generate_schedule_pdf(run_obj):
         ("PADDING", (0, 0), (-1, -1), 4),
     ]))
 
-    title = Paragraph(f"{run_obj.term.get_semester_display() if run_obj.term else "N/A"}, AY {run_obj.term.year if run_obj.term else "N/A"}", styles["Title"])
+    term_label = (
+        f"{run_obj.term.get_semester_display()}, AY {run_obj.term.year}"
+        if run_obj.term
+        else "N/A, AY N/A"
+    )
+    title_text = (
+        f"{term_label} — {department.name}" if department is not None else term_label
+    )
+    title = Paragraph(title_text, styles["Title"])
     doc.build([title, table])
 
     buf.seek(0)
     return buf
 
 
-def generate_schedule_csv(run_obj):
+def generate_schedule_csv(run_obj, department=None):
     """Generates a CSV file for the given schedule run."""
-    classes = get_schedule_queryset(run_obj)
+    classes = get_schedule_queryset(run_obj, department=department)
 
     buf = StringIO()
     writer = csv.writer(buf)

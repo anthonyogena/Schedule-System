@@ -175,7 +175,7 @@ export default function Login() {
                 <ShieldCheck size={19} aria-hidden='true' />
               </span>
               <h1 className='text-h1 text-text-primary'>
-                {isResetMode ? 'Reset your password' : 'Sign in'}
+                {isResetMode ? 'Reset your password' : 'Log in'}
               </h1>
               <p className='mt-2 text-body text-text-secondary'>
                 {isResetMode

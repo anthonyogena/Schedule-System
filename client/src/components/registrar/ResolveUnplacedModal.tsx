@@ -64,6 +64,9 @@ export function ResolveUnplacedModal({
     );
   };
 
+  const rawProf = (meeting.prof_label ?? '').trim().replace(/^demo_/, '');
+  const profDisplay = rawProf ? `Prof. ${rawProf}` : 'Unassigned professor';
+
   return (
     <Modal
       open
@@ -71,7 +74,7 @@ export function ResolveUnplacedModal({
         if (!resolveUnplaced.isPending) onClose();
       }}
       title='Resolve unplaced meeting'
-      description={`${meeting.subject_code} — ${meeting.subject_name} · ${meeting.section_name}`}
+      description={`${meeting.subject_code} — ${meeting.subject_name} · ${meeting.section_name} · ${profDisplay}`}
       size='md'
       footer={
         <>
@@ -123,7 +126,7 @@ export function ResolveUnplacedModal({
               setSelectedOption(null);
             }}
           >
-            <option value=''>Keep current professor</option>
+            <option value=''>{`Keep current professor (${profDisplay})`}</option>
             {(unplacedOptions.data?.alternate_professors ?? []).map((row) => (
               <option key={row.prof_id} value={row.prof_id}>
                 {`${row.prof_label} ${
@@ -153,7 +156,7 @@ export function ResolveUnplacedModal({
             if (visible.length === 0) {
               return (
                 <Alert tone='warning'>
-                  No conflict-free slot for this professor. Reassign above, or
+                  No conflict-free slot for {profDisplay}. Reassign above, or
                   accept a slot that exceeds a working-hour limit.
                 </Alert>
               );
@@ -162,8 +165,8 @@ export function ResolveUnplacedModal({
               <>
                 {relaxed.length > 0 && (
                   <Alert tone='warning'>
-                    These slots have no double-booking, but they exceed the
-                    professor&rsquo;s consecutive or daily hour limit.
+                    These slots have no double-booking, but they exceed{' '}
+                    {profDisplay}&rsquo;s consecutive or daily hour limit.
                   </Alert>
                 )}
                 <ul className='space-y-2'>
