@@ -33,8 +33,8 @@ const navItems: AppNavItem[] = [
   },
   {
     icon: History,
-    label: 'Import Archive',
-    to: '/registrar/import-archive',
+    label: 'History',
+    to: '/registrar/history',
   },
   {
     icon: CalendarDays,

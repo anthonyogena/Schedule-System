@@ -65,16 +65,25 @@ export function useSchedules(opts?: {
   teacherId?: number;
   departmentId?: number | null;
   scope?: 'department' | 'personal';
+  runId?: number | null;
   poll?: boolean;
   enabled?: boolean;
 }) {
   const teacherId = opts?.teacherId;
   const departmentId = opts?.departmentId;
   const scope = opts?.scope;
+  const runId = opts?.runId;
 
   return useQuery({
-    queryKey: ['schedules', teacherId, departmentId ?? null, scope ?? null],
-    queryFn: () => scheduleService.getSchedules(teacherId, departmentId, scope),
+    queryKey: [
+      'schedules',
+      teacherId,
+      departmentId ?? null,
+      scope ?? null,
+      runId ?? null,
+    ],
+    queryFn: () =>
+      scheduleService.getSchedules(teacherId, departmentId, scope, runId),
     enabled: opts?.enabled ?? true,
     refetchInterval: opts?.poll ? 3000 : false,
   });
@@ -319,6 +328,32 @@ export function useScheduleRuns(opts?: { poll?: boolean; enabled?: boolean }) {
     queryFn: () => scheduleService.getScheduleRuns(),
     enabled: opts?.enabled ?? true,
     refetchInterval: opts?.poll ? 3000 : false,
+  });
+}
+
+export function useDeleteScheduleRun() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (runId: number) => scheduleService.deleteScheduleRun(runId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['schedule-runs'] });
+      queryClient.invalidateQueries({ queryKey: ['schedules'] });
+      queryClient.invalidateQueries({ queryKey: ['run-conflicts'] });
+    },
+  });
+}
+
+export function useClearUnpublishedScheduleRuns() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () => scheduleService.clearUnpublishedScheduleRuns(),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['schedule-runs'] });
+      queryClient.invalidateQueries({ queryKey: ['schedules'] });
+      queryClient.invalidateQueries({ queryKey: ['run-conflicts'] });
+    },
   });
 }
 

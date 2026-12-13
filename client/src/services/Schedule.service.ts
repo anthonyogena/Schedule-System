@@ -44,12 +44,14 @@ class ScheduleService {
   async getSchedules(
     teacherId?: number,
     departmentId?: number | null,
-    scope?: 'department' | 'personal'
+    scope?: 'department' | 'personal',
+    runId?: number | null
   ) {
     const params = new URLSearchParams();
     if (teacherId) params.set('prof', String(teacherId));
     if (departmentId) params.set('department_id', String(departmentId));
     if (scope) params.set('scope', scope);
+    if (runId) params.set('run_id', String(runId));
     const query = params.toString() ? `?${params.toString()}` : '';
 
     const data: Schedule[] = await apiJson(
@@ -277,6 +279,18 @@ class ScheduleService {
     );
 
     return data;
+  }
+
+  async deleteScheduleRun(runId: number): Promise<void> {
+    await apiFetch(`${BASE_URL}/api/schedules/runs/${runId}/`, {
+      method: 'DELETE',
+    });
+  }
+
+  async clearUnpublishedScheduleRuns(): Promise<{ deleted: number }> {
+    return apiJson(`${BASE_URL}/api/schedules/runs/clear/`, {
+      method: 'DELETE',
+    });
   }
 
   async getProfessorProfile(): Promise<ProfessorProfile> {

@@ -1,6 +1,7 @@
 // pages/registrar/RegistrarTimetablePage.tsx
 // Standalone timetable view for the registrar: view, add, edit, delete, clear schedules.
 import { useId, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useIsMutating } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -29,7 +30,9 @@ import {
   useUpdateScheduledClass,
   useClearScheduledClasses,
   useExportSchedule,
+  usePublishRun,
 } from '../../hooks/GenerateManagement.hooks';
+import { useToast } from '../../hooks/useToast';
 import {
   Alert,
   Badge,
@@ -210,6 +213,13 @@ function calculateEndTime(startTime: string, durationSlots: number) {
 
 export default function RegistrarTimetablePage() {
   const editFormId = useId();
+  const toast = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawRunParam = searchParams.get('run');
+  const requestedRunId =
+    rawRunParam && Number.isFinite(Number(rawRunParam)) && Number(rawRunParam) > 0
+      ? Number(rawRunParam)
+      : null;
 
   const { data: teachersData } = useTeachers();
   const { data: coursesData } = useCourses();
@@ -220,6 +230,7 @@ export default function RegistrarTimetablePage() {
   const deleteScheduledClassMutation = useDeleteScheduledClass();
   const clearScheduledClassesMutation = useClearScheduledClasses();
   const exportScheduleMutation = useExportSchedule();
+  const publishRunMutation = usePublishRun();
 
   const teachers: TeacherListItem[] = teachersData ?? [];
   const courses: Course[] = coursesData ?? [];
@@ -265,9 +276,11 @@ export default function RegistrarTimetablePage() {
     useIsMutating({ mutationKey: ['generate-schedule'] }) > 0;
   const { data: schedules, isLoading } = useSchedules({
     departmentId: effectiveDepartmentId,
+    runId: requestedRunId,
     poll: generationInFlight,
   });
   const { data: campusSchedules } = useSchedules({
+    runId: requestedRunId,
     poll: generationInFlight,
   });
   const { data: scheduleRuns } = useScheduleRuns({ poll: generationInFlight });
@@ -282,9 +295,60 @@ export default function RegistrarTimetablePage() {
   const scheduleList = schedules ?? [];
   const campusScheduleList = campusSchedules ?? [];
   const totalClasses = campusScheduleList.length;
-  const runId = scheduleList[0]?.run ?? campusScheduleList[0]?.run ?? null;
+  const runId = requestedRunId ?? scheduleList[0]?.run ?? campusScheduleList[0]?.run ?? null;
   const activeRun =
     scheduleRuns?.find((run) => run.id === runId) ?? scheduleRuns?.[0] ?? null;
+  const viewedRun =
+    runId !== null
+      ? (scheduleRuns?.find((run) => run.id === runId) ?? null)
+      : null;
+  const activePublishedRunIds = new Set<number>();
+  const seenPublishedTerms = new Set<number | null>();
+  for (const run of [...(scheduleRuns ?? [])].sort(
+    (a, b) =>
+      new Date(b.created_at).getTime() - new Date(a.created_at).getTime() ||
+      b.id - a.id
+  )) {
+    const termKey = run.term ?? null;
+    if (run.published && !seenPublishedTerms.has(termKey)) {
+      seenPublishedTerms.add(termKey);
+      activePublishedRunIds.add(run.id);
+    }
+  }
+  const isViewedRunActivePublished = Boolean(
+    viewedRun && activePublishedRunIds.has(viewedRun.id)
+  );
+  const canPublishViewedRun = Boolean(
+    viewedRun &&
+      viewedRun.status === 'feasible' &&
+      viewedRun.class_count > 0 &&
+      !isViewedRunActivePublished
+  );
+
+  const handlePublishViewedRun = () => {
+    if (!viewedRun || !canPublishViewedRun) return;
+    publishRunMutation.mutate(
+      { runId: viewedRun.id },
+      {
+        onSuccess: () => {
+          toast.addToast({
+            type: 'success',
+            title: `Schedule #${viewedRun.id} published`,
+            description: 'This schedule is now the active published timetable.',
+          });
+        },
+        onError: (error: Error) => {
+          const msg = error.message || 'Unable to publish schedule.';
+          setActionError(msg);
+          toast.addToast({
+            type: 'error',
+            title: 'Could not publish schedule',
+            description: msg,
+          });
+        },
+      }
+    );
+  };
   const unplacedMeetings = activeRun?.unplaced ?? [];
   const programOptions = Array.from(
     new Set(scheduleList.map(programForSchedule).filter(Boolean))
@@ -639,6 +703,57 @@ export default function RegistrarTimetablePage() {
           </>
         }
       />
+
+      {requestedRunId !== null && (
+        <Alert
+          tone='info'
+          title={`Viewing Schedule #${requestedRunId}`}
+          action={
+            <div className='flex flex-wrap items-center gap-2'>
+              {canPublishViewedRun && (
+                <Button
+                  size='sm'
+                  loading={publishRunMutation.isPending}
+                  onClick={handlePublishViewedRun}
+                >
+                  Publish Schedule
+                </Button>
+              )}
+              <Button
+                size='sm'
+                variant='secondary'
+                onClick={() => {
+                  const next = new URLSearchParams(searchParams);
+                  next.delete('run');
+                  setSearchParams(next, { replace: true });
+                }}
+              >
+                Return to latest
+              </Button>
+            </div>
+          }
+        >
+          You are inspecting a previous schedule generation run.
+        </Alert>
+      )}
+
+      {requestedRunId === null && canPublishViewedRun && viewedRun && (
+        <Alert
+          tone='info'
+          title={`Schedule #${viewedRun.id} is ready to publish`}
+          action={
+            <Button
+              size='sm'
+              loading={publishRunMutation.isPending}
+              onClick={handlePublishViewedRun}
+            >
+              Publish Schedule
+            </Button>
+          }
+        >
+          This feasible schedule has not been published yet.
+        </Alert>
+      )}
 
       {actionError && (
         <Alert

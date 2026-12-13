@@ -157,6 +157,14 @@ const Router = createBrowserRouter([
         ),
       },
       {
+        path: 'history',
+        element: (
+          <RequireAuth requiredRole='registrar'>
+            <ImportArchivePage />
+          </RequireAuth>
+        ),
+      },
+      {
         path: 'import-archive',
         element: (
           <RequireAuth requiredRole='registrar'>
