@@ -165,3 +165,23 @@ export function assignOverlapLanes<T extends TimetableSlot>(
 
   return result;
 }
+
+export function formatAlgorithm(algorithm: string): string {
+  const labels: Record<string, string> = {
+    greedy: 'Greedy',
+    min_conflicts: 'Min Conflicts',
+    backtracking: 'Backtracking',
+  };
+  return labels[algorithm] ?? algorithm;
+}
+
+export function formatRuntime(runtimeMs: number): string {
+  if (runtimeMs < 1000) {
+    return `${Math.round(runtimeMs)} ms`;
+  }
+  if (runtimeMs < 60_000) {
+    return `${(runtimeMs / 1000).toFixed(2)} s`;
+  }
+  const totalSeconds = Math.round(runtimeMs / 1000);
+  return `${Math.floor(totalSeconds / 60)}m ${totalSeconds % 60}s`;
+}

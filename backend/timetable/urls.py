@@ -20,6 +20,7 @@ from .views import (
     ScheduleRunClassUpdateView,
     ScheduleRunClassDeleteView,
     ScheduleRunClearView,
+    ScheduleRunClearUnpublishedView,
     ScheduleRunDetailView,
     ScheduleRunListView,
     ScheduleRunPublishedClassesView,
@@ -70,7 +71,9 @@ urlpatterns = [
     path("schedules/generate", ScheduleGenerateView.as_view(), name="schedule-generate"),
     path("schedules/generate-from-published", ScheduleGenerateFromPublishedView.as_view(), name="schedule-generate-from-published"),
     path("schedules/runs", ScheduleRunListView.as_view(), name="schedule-run-list"),
+    path("schedules/runs/clear/", ScheduleRunClearUnpublishedView.as_view(), name="schedule-run-clear-unpublished"),
     path("schedules/runs/<int:pk>", ScheduleRunDetailView.as_view(), name="schedule-run-detail"),
+    path("schedules/runs/<int:pk>/", ScheduleRunDetailView.as_view(), name="schedule-run-detail-slash"),
     path(
         "schedules/runs/<int:pk>/classes/",
         ScheduleRunClassesView.as_view(),

@@ -66,6 +66,7 @@ import {
 } from '../../components/ui';
 import { cn } from '../../lib/cn';
 import { apiErrorMessage } from '../../services/http';
+import { formatAlgorithm, formatRuntime } from '../../utils/timetableLayout';
 import { ResolveUnplacedModal } from '../../components/registrar/ResolveUnplacedModal';
 import {
   rememberImportBatch,
@@ -130,22 +131,6 @@ function formatElapsed(totalSeconds: number) {
   return `${Math.floor(totalSeconds / 60)}:${String(
     totalSeconds % 60
   ).padStart(2, '0')}`;
-}
-
-function formatAlgorithm(algorithm: string) {
-  const labels: Record<string, string> = {
-    greedy: 'Greedy',
-    min_conflicts: 'Min Conflicts',
-    backtracking: 'Backtracking',
-  };
-  return labels[algorithm] ?? algorithm;
-}
-
-function formatRuntime(runtimeMs: number) {
-  if (runtimeMs >= 1000) {
-    return `${(runtimeMs / 1000).toFixed(2)} s`;
-  }
-  return `${Math.round(runtimeMs)} ms`;
 }
 
 // The engine appends every unplaced meeting label to one violation string.
@@ -1932,9 +1917,9 @@ export default function RegistrarScheduleManagementPage() {
 
               <dl className='grid grid-cols-2 gap-3 sm:grid-cols-3'>
                 <div className='rounded-control border border-border bg-surface-secondary p-3'>
-                  <dt className='text-caption text-text-secondary'>Run ID</dt>
+                  <dt className='text-caption text-text-secondary'>Schedule #</dt>
                   <dd className='mt-0.5 text-body font-medium text-text-primary'>
-                    {generateResult.run_id}
+                    #{generateResult.run_id}
                   </dd>
                 </div>
                 <div className='rounded-control border border-border bg-surface-secondary p-3'>
@@ -1999,23 +1984,20 @@ export default function RegistrarScheduleManagementPage() {
 
               {generateResult.auto_assign &&
                 (generateResult.auto_assign.requirements ?? 0) > 0 &&
-                generateResult.auto_assign.created === 0 && (
+                generateResult.auto_assign.created === 0 &&
+                (generateResult.auto_assign.unmatched === 0 ? (
+                  <Alert tone='info' title='All teaching loads already assigned'>
+                    All {generateResult.auto_assign.requirements} curriculum
+                    requirements already have assigned professors.
+                  </Alert>
+                ) : (
                   <Alert tone='warning' title='No teaching loads auto-assigned'>
                     {generateResult.auto_assign.requirements} requirements were
                     found but none could be assigned (
                     {generateResult.auto_assign.unmatched} unmatched). Check
                     professor qualifications and availability.
                   </Alert>
-                )}
-
-              {generateResult.soft_score != null && (
-                <p className='text-body-sm text-text-secondary'>
-                  Soft score:{' '}
-                  <span className='font-medium text-text-primary'>
-                    {generateResult.soft_score.toFixed(1)}
-                  </span>
-                </p>
-              )}
+                ))}
 
               {generateResult.violations.length > 0 && (
                 <Alert tone='danger' title='Violations'>

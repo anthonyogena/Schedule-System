@@ -1269,3 +1269,125 @@ class ProfessorsTermFilterTests(ApiTestCase):
         ids = {p["id"] for p in response.data["results"]}
         self.assertIn(prof2.id, ids)
         self.assertNotIn(self.prof.id, ids)
+
+
+class ScheduleRunDeleteClearApiTests(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.term = AcademicTerm.objects.create(
+            year=2026,
+            semester=1,
+            is_active=True,
+            start_date=date(2026, 8, 1),
+            end_date=date(2026, 12, 15),
+        )
+        self.draft_run = ScheduleRun.objects.create(
+            algorithm="greedy",
+            status="feasible",
+            runtime_ms=120.0,
+            term=self.term,
+            published=False,
+        )
+        self.failed_run = ScheduleRun.objects.create(
+            algorithm="min_conflicts",
+            status="infeasible",
+            runtime_ms=250.0,
+            term=self.term,
+            published=False,
+        )
+        self.published_run = ScheduleRun.objects.create(
+            algorithm="greedy",
+            status="feasible",
+            runtime_ms=100.0,
+            term=self.term,
+            published=True,
+        )
+
+    def test_registrar_can_delete_unpublished_run(self):
+        self.auth(self.reg_token)
+        response = self.client.delete(f"/api/schedules/runs/{self.draft_run.id}/")
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(ScheduleRun.objects.filter(pk=self.draft_run.id).exists())
+
+    def test_registrar_cannot_delete_published_run(self):
+        self.auth(self.reg_token)
+        response = self.client.delete(f"/api/schedules/runs/{self.published_run.id}/")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.data.get("detail"),
+            "Cannot delete the active published schedule run.",
+        )
+        self.assertTrue(ScheduleRun.objects.filter(pk=self.published_run.id).exists())
+
+    def test_registrar_can_clear_unpublished_runs_only(self):
+        self.auth(self.reg_token)
+        response = self.client.delete("/api/schedules/runs/clear/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data.get("deleted"), 2)
+        self.assertFalse(ScheduleRun.objects.filter(published=False).exists())
+        self.assertTrue(ScheduleRun.objects.filter(pk=self.published_run.id).exists())
+
+    def test_publish_demotes_older_published_runs_same_term(self):
+        other_term = AcademicTerm.objects.create(
+            year=2025,
+            semester=2,
+            is_active=False,
+            start_date=date(2025, 8, 1),
+            end_date=date(2025, 12, 15),
+        )
+        other_term_pub = ScheduleRun.objects.create(
+            algorithm="greedy",
+            status="feasible",
+            runtime_ms=90.0,
+            term=other_term,
+            published=True,
+        )
+        self.auth(self.reg_token)
+        response = self.client.patch(
+            f"/api/admin/schedules/runs/{self.draft_run.id}/publish/",
+            {"published": True},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.draft_run.refresh_from_db()
+        self.published_run.refresh_from_db()
+        other_term_pub.refresh_from_db()
+        self.assertTrue(self.draft_run.published)
+        self.assertFalse(self.published_run.published)
+        self.assertTrue(other_term_pub.published)
+
+    def test_superseded_published_run_can_be_deleted_and_cleared(self):
+        newer_published = ScheduleRun.objects.create(
+            algorithm="greedy",
+            status="feasible",
+            runtime_ms=110.0,
+            term=self.term,
+            published=True,
+        )
+        self.auth(self.reg_token)
+        # Superseded older published run can be deleted individually
+        del_resp = self.client.delete(f"/api/schedules/runs/{self.published_run.id}/")
+        self.assertEqual(del_resp.status_code, 204)
+        self.assertFalse(ScheduleRun.objects.filter(pk=self.published_run.id).exists())
+        # Recreate superseded historical published run and test bulk clear preserves active run
+        superseded = ScheduleRun.objects.create(
+            algorithm="greedy",
+            status="feasible",
+            runtime_ms=95.0,
+            term=self.term,
+            published=True,
+        )
+        ScheduleRun.objects.filter(pk=superseded.id).update(
+            created_at=newer_published.created_at - timedelta(days=1)
+        )
+        clear_resp = self.client.delete("/api/schedules/runs/clear/")
+        self.assertEqual(clear_resp.status_code, 200)
+        self.assertFalse(ScheduleRun.objects.filter(pk=superseded.id).exists())
+        self.assertTrue(ScheduleRun.objects.filter(pk=newer_published.id).exists())
+
+    def test_non_registrar_forbidden_from_deleting_or_clearing_runs(self):
+        self.auth(self.prof_token)
+        single = self.client.delete(f"/api/schedules/runs/{self.draft_run.id}/")
+        bulk = self.client.delete("/api/schedules/runs/clear/")
+        self.assertEqual(single.status_code, 403)
+        self.assertEqual(bulk.status_code, 403)

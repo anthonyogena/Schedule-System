@@ -2,7 +2,7 @@
 // Full history of import batches: roll back a committed import or delete an
 // old batch log record (imported data is never removed).
 import { useState } from 'react';
-import { History, Loader2, RotateCcw, Trash2 } from 'lucide-react';
+import { CalendarDays, History, Loader2, RotateCcw, Trash2 } from 'lucide-react';
 import { useMe } from '../../hooks/useAuth';
 import { useToast } from '../../hooks/useToast';
 import {
@@ -15,6 +15,7 @@ import {
   CardTitle,
   ConfirmDialog,
   EmptyState,
+  LinkButton,
   PageHeader,
   Table,
   TableContainer,
@@ -25,16 +26,22 @@ import {
   TR,
 } from '../../components/ui';
 import {
+  useClearUnpublishedScheduleRuns,
   useDeleteImportBatch,
+  useDeleteScheduleRun,
   useImportBatches,
   useRollbackImportBatch,
+  useScheduleRuns,
+  useTerms,
 } from '../../hooks/Schedule.hooks';
+import { usePublishRun } from '../../hooks/GenerateManagement.hooks';
 import {
   clearRecentImportBatch,
   recentImportBatchId,
 } from '../../services/recentImport';
 import { DesktopRecommendedBanner } from '../../components/shared/DesktopRecommendedBanner';
-import type { ImportBatch } from '../../types/Types';
+import { formatAlgorithm, formatRuntime } from '../../utils/timetableLayout';
+import type { ImportBatch, ScheduleRun } from '../../types/Types';
 
 function batchName(batch: ImportBatch) {
   return batch.filename || `Batch #${batch.id}`;
@@ -44,10 +51,18 @@ export default function ImportArchivePage() {
   const { data: me } = useMe();
   const toast = useToast();
   const { data: batches, isLoading } = useImportBatches();
+  const { data: scheduleRuns, isLoading: runsLoading } = useScheduleRuns();
+  const { data: terms } = useTerms();
   const rollbackBatch = useRollbackImportBatch();
   const deleteBatch = useDeleteImportBatch();
+  const deleteScheduleRun = useDeleteScheduleRun();
+  const clearUnpublishedRuns = useClearUnpublishedScheduleRuns();
+  const publishRun = usePublishRun();
   const [rollbackTarget, setRollbackTarget] = useState<ImportBatch | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ImportBatch | null>(null);
+  const [deleteRunTarget, setDeleteRunTarget] = useState<ScheduleRun | null>(null);
+  const [clearRunsConfirmOpen, setClearRunsConfirmOpen] = useState(false);
+  const [publishingRunId, setPublishingRunId] = useState<number | null>(null);
 
   const handleRollback = () => {
     if (!rollbackTarget) return;
@@ -99,13 +114,105 @@ export default function ImportArchivePage() {
     });
   };
 
+  const handleDeleteRun = () => {
+    if (!deleteRunTarget) return;
+    const id = deleteRunTarget.id;
+    deleteScheduleRun.mutate(id, {
+      onSuccess: () => {
+        setDeleteRunTarget(null);
+        toast.addToast({
+          type: 'success',
+          title: `Schedule #${id} deleted`,
+        });
+      },
+      onError: (error: Error) => {
+        setDeleteRunTarget(null);
+        toast.addToast({
+          type: 'error',
+          title: 'Could not delete schedule run',
+          description: error.message || 'Unable to delete this schedule run.',
+        });
+      },
+    });
+  };
+
+  const handleClearUnpublishedRuns = () => {
+    clearUnpublishedRuns.mutate(undefined, {
+      onSuccess: (result) => {
+        setClearRunsConfirmOpen(false);
+        toast.addToast({
+          type: 'success',
+          title: 'Non-active schedule runs cleared',
+          description: `Removed ${result.deleted} outdated run${
+            result.deleted === 1 ? '' : 's'
+          }. Active published schedules were preserved.`,
+        });
+      },
+      onError: (error: Error) => {
+        setClearRunsConfirmOpen(false);
+        toast.addToast({
+          type: 'error',
+          title: 'Could not clear schedule runs',
+          description: error.message || 'Please try again.',
+        });
+      },
+    });
+  };
+
+  const handlePublishRun = (run: ScheduleRun) => {
+    setPublishingRunId(run.id);
+    const termLabel = run.term
+      ? (termNameById.get(run.term) ?? `Term #${run.term}`)
+      : 'this term';
+    publishRun.mutate(
+      { runId: run.id },
+      {
+        onSuccess: () => {
+          setPublishingRunId(null);
+          toast.addToast({
+            type: 'success',
+            title: `Schedule #${run.id} published`,
+            description: `Now active for ${termLabel}.`,
+          });
+        },
+        onError: (error: Error) => {
+          setPublishingRunId(null);
+          toast.addToast({
+            type: 'error',
+            title: 'Could not publish schedule',
+            description:
+              error.message || 'Unable to publish this schedule run.',
+          });
+        },
+      }
+    );
+  };
+
   const rows = batches ?? [];
+  const runs = scheduleRuns ?? [];
+  const activePublishedRunIds = new Set<number>();
+  const seenPublishedTerms = new Set<number | null>();
+  for (const run of [...runs].sort(
+    (a, b) =>
+      new Date(b.created_at).getTime() - new Date(a.created_at).getTime() ||
+      b.id - a.id
+  )) {
+    const termKey = run.term ?? null;
+    if (run.published && !seenPublishedTerms.has(termKey)) {
+      seenPublishedTerms.add(termKey);
+      activePublishedRunIds.add(run.id);
+    }
+  }
+  const clearableRunsCount = runs.filter(
+    (run) => !activePublishedRunIds.has(run.id)
+  ).length;
+  const termNameById = new Map((terms ?? []).map((term) => [term.id, term.name]));
 
   return (
     <section className='w-full max-w-7xl px-0 py-0 md:px-6 md:py-6'>
       <PageHeader
-        title='Import Archive'
-        description='Every committed spreadsheet import. Roll one back, or delete old log records.'
+        title='History'
+        description='Spreadsheet imports and schedule generation runs across terms.'
       />
 
       <DesktopRecommendedBanner
@@ -275,6 +382,247 @@ export default function ImportArchivePage() {
         </CardBody>
       </Card>
 
+      <Card className='mt-6'>
+        <CardHeader className='items-center'>
+          <div>
+            <CardTitle>Schedule Generation History</CardTitle>
+            <CardDescription className='mt-1'>
+              Historical schedule runs across terms. Inspect any run or remove
+              outdated drafts.
+            </CardDescription>
+          </div>
+          {clearableRunsCount > 0 && (
+            <Button
+              variant='danger'
+              size='sm'
+              icon={<Trash2 size={14} aria-hidden='true' />}
+              disabled={clearUnpublishedRuns.isPending}
+              onClick={() => setClearRunsConfirmOpen(true)}
+            >
+              Clear Non-Active
+            </Button>
+          )}
+        </CardHeader>
+        <CardBody>
+          {runsLoading ? (
+            <div
+              className='flex items-center gap-2 py-4 text-body-sm text-text-secondary'
+              role='status'
+            >
+              <Loader2
+                size={16}
+                className='animate-spin text-apple-green-600'
+                aria-hidden='true'
+              />
+              Loading schedule runs…
+            </div>
+          ) : runs.length === 0 ? (
+            <EmptyState
+              className='py-8'
+              icon={CalendarDays}
+              title='No schedule generations yet'
+              description='Generated schedule runs will appear here.'
+            />
+          ) : (
+            <>
+              <div className='hidden md:block'>
+                <TableContainer className='max-h-[28rem] overflow-y-auto'>
+                  <Table aria-label='Schedule Generation History'>
+                    <THead>
+                      <TR>
+                        <TH className='sticky top-0 z-10 bg-surface-tertiary'>
+                          Schedule #
+                        </TH>
+                        <TH className='sticky top-0 z-10 bg-surface-tertiary'>
+                          Term
+                        </TH>
+                        <TH className='sticky top-0 z-10 bg-surface-tertiary'>
+                          Algorithm
+                        </TH>
+                        <TH className='sticky top-0 z-10 bg-surface-tertiary'>
+                          Status
+                        </TH>
+                        <TH className='sticky top-0 z-10 bg-surface-tertiary text-right'>
+                          Classes
+                        </TH>
+                        <TH className='sticky top-0 z-10 bg-surface-tertiary text-right'>
+                          Runtime
+                        </TH>
+                        <TH className='sticky top-0 z-10 bg-surface-tertiary'>
+                          Generated At
+                        </TH>
+                        <TH className='sticky top-0 z-10 bg-surface-tertiary text-right'>
+                          Actions
+                        </TH>
+                      </TR>
+                    </THead>
+                    <TBody>
+                      {runs.map((run) => {
+                        const termLabel = run.term
+                          ? (termNameById.get(run.term) ?? `Term #${run.term}`)
+                          : '—';
+                        const isActivePublished = activePublishedRunIds.has(run.id);
+                        const canPublish =
+                          run.status === 'feasible' &&
+                          run.class_count > 0 &&
+                          !isActivePublished;
+                        const statusLabel = isActivePublished
+                          ? 'Published (Active)'
+                          : run.status === 'feasible'
+                            ? 'Feasible'
+                            : 'Infeasible';
+                        const statusTone = isActivePublished
+                          ? 'success'
+                          : run.status === 'feasible'
+                            ? 'neutral'
+                            : 'danger';
+                        return (
+                          <TR key={run.id}>
+                            <TD className='font-medium tabular-nums text-text-primary'>
+                              #{run.id}
+                            </TD>
+                            <TD className='text-caption text-text-secondary'>
+                              {termLabel}
+                            </TD>
+                            <TD className='text-body-sm text-text-primary'>
+                              {formatAlgorithm(run.algorithm)}
+                            </TD>
+                            <TD>
+                              <Badge tone={statusTone} size='sm'>
+                                {statusLabel}
+                              </Badge>
+                            </TD>
+                            <TD className='text-right tabular-nums text-body-sm text-text-primary'>
+                              {run.class_count}
+                            </TD>
+                            <TD className='text-right tabular-nums text-caption text-text-secondary'>
+                              {formatRuntime(run.runtime_ms)}
+                            </TD>
+                            <TD className='text-caption text-text-secondary'>
+                              {new Date(run.created_at).toLocaleString()}
+                            </TD>
+                            <TD>
+                              <div className='flex justify-end gap-2'>
+                                <LinkButton
+                                  to={`/registrar/schedules?run=${run.id}`}
+                                  variant='secondary'
+                                  size='sm'
+                                >
+                                  View Schedule
+                                </LinkButton>
+                                {canPublish && (
+                                  <Button
+                                    size='sm'
+                                    loading={publishingRunId === run.id}
+                                    disabled={publishRun.isPending}
+                                    onClick={() => handlePublishRun(run)}
+                                  >
+                                    Publish
+                                  </Button>
+                                )}
+                                {!isActivePublished && (
+                                  <Button
+                                    variant='danger'
+                                    size='sm'
+                                    icon={<Trash2 size={14} aria-hidden='true' />}
+                                    disabled={deleteScheduleRun.isPending}
+                                    onClick={() => setDeleteRunTarget(run)}
+                                  >
+                                    Delete
+                                  </Button>
+                                )}
+                              </div>
+                            </TD>
+                          </TR>
+                        );
+                      })}
+                    </TBody>
+                  </Table>
+                </TableContainer>
+              </div>
+
+              <div className='flex flex-wrap gap-3 md:hidden'>
+                {runs.map((run) => {
+                  const termLabel = run.term
+                    ? (termNameById.get(run.term) ?? `Term #${run.term}`)
+                    : '—';
+                  const isActivePublished = activePublishedRunIds.has(run.id);
+                  const canPublish =
+                    run.status === 'feasible' &&
+                    run.class_count > 0 &&
+                    !isActivePublished;
+                  const statusLabel = isActivePublished
+                    ? 'Published (Active)'
+                    : run.status === 'feasible'
+                      ? 'Feasible'
+                      : 'Infeasible';
+                  const statusTone = isActivePublished
+                    ? 'success'
+                    : run.status === 'feasible'
+                      ? 'neutral'
+                      : 'danger';
+                  return (
+                    <div
+                      key={run.id}
+                      className='grow basis-48 min-w-0 rounded-control border border-border bg-surface p-3'
+                    >
+                      <div className='flex flex-wrap items-start justify-between gap-2'>
+                        <p className='text-body-sm font-medium tabular-nums text-text-primary'>
+                          Schedule #{run.id}
+                        </p>
+                        <Badge tone={statusTone} size='sm'>
+                          {statusLabel}
+                        </Badge>
+                      </div>
+                      <p className='mt-1.5 text-caption text-text-secondary'>
+                        {termLabel} · {formatAlgorithm(run.algorithm)}
+                      </p>
+                      <p className='mt-1 text-caption tabular-nums text-text-secondary'>
+                        {run.class_count} classes · {formatRuntime(run.runtime_ms)}
+                      </p>
+                      <p className='mt-1 text-caption text-text-tertiary'>
+                        {new Date(run.created_at).toLocaleString()}
+                      </p>
+                      <div className='mt-3 flex flex-wrap gap-2'>
+                        <LinkButton
+                          to={`/registrar/schedules?run=${run.id}`}
+                          variant='secondary'
+                          size='sm'
+                          className='flex-1'
+                        >
+                          View Schedule
+                        </LinkButton>
+                        {canPublish && (
+                          <Button
+                            size='sm'
+                            loading={publishingRunId === run.id}
+                            disabled={publishRun.isPending}
+                            onClick={() => handlePublishRun(run)}
+                          >
+                            Publish
+                          </Button>
+                        )}
+                        {!isActivePublished && (
+                          <Button
+                            variant='danger'
+                            size='sm'
+                            icon={<Trash2 size={14} aria-hidden='true' />}
+                            disabled={deleteScheduleRun.isPending}
+                            onClick={() => setDeleteRunTarget(run)}
+                          >
+                            Delete
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </CardBody>
+      </Card>
+
       <ConfirmDialog
         open={Boolean(rollbackTarget)}
         onClose={() => {
@@ -303,6 +651,34 @@ export default function ImportArchivePage() {
         confirmLabel='Delete'
         tone='danger'
         loading={deleteBatch.isPending}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteRunTarget)}
+        onClose={() => {
+          if (!deleteScheduleRun.isPending) setDeleteRunTarget(null);
+        }}
+        onConfirm={handleDeleteRun}
+        title={`Delete Schedule #${deleteRunTarget?.id ?? ''}`}
+        description='Delete this non-published schedule run? Generated class slots for this run will be removed, while master data and teaching loads remain untouched.'
+        confirmLabel='Delete'
+        tone='danger'
+        loading={deleteScheduleRun.isPending}
+      />
+
+      <ConfirmDialog
+        open={clearRunsConfirmOpen}
+        onClose={() => {
+          if (!clearUnpublishedRuns.isPending) setClearRunsConfirmOpen(false);
+        }}
+        onConfirm={handleClearUnpublishedRuns}
+        title='Clear non-active schedule runs'
+        description={`Remove all ${clearableRunsCount} non-active schedule run${
+          clearableRunsCount === 1 ? '' : 's'
+        } (including outdated test runs and superseded versions)? Active published schedules remain untouched.`}
+        confirmLabel='Clear Non-Active'
+        tone='danger'
+        loading={clearUnpublishedRuns.isPending}
       />
     </section>
   );

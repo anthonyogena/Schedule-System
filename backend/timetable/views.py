@@ -13,7 +13,7 @@ from django.utils import timezone as dj_timezone
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.generics import ListAPIView, RetrieveAPIView
+from rest_framework.generics import ListAPIView, RetrieveDestroyAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -1151,11 +1151,49 @@ class ScheduleRunListView(ListAPIView):
     serializer_class = ScheduleRunSerializer
 
 
+def _active_published_run_ids() -> set[int]:
+    """Return the single latest published ScheduleRun ID per term."""
+    active_ids: set[int] = set()
+    seen_terms: set[int | None] = set()
+    for run_id, term_id in (
+        ScheduleRun.objects.filter(published=True)
+        .order_by("-created_at", "-id")
+        .values_list("id", "term_id")
+    ):
+        if term_id not in seen_terms:
+            seen_terms.add(term_id)
+            active_ids.add(run_id)
+    return active_ids
+
+
 @extend_schema(tags=["schedules"])
-class ScheduleRunDetailView(RetrieveAPIView):
+class ScheduleRunDetailView(RetrieveDestroyAPIView):
     permission_classes = [IsRegistrar]
     queryset = ScheduleRun.objects.prefetch_related("classes").all()
     serializer_class = ScheduleRunSerializer
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if instance.published and instance.id in _active_published_run_ids():
+            return Response(
+                {"detail": "Cannot delete the active published schedule run."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        instance.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(tags=["schedules"])
+class ScheduleRunClearUnpublishedView(APIView):
+    permission_classes = [IsRegistrar]
+
+    def delete(self, request):
+        with transaction.atomic():
+            active_ids = _active_published_run_ids()
+            qs = ScheduleRun.objects.exclude(pk__in=active_ids)
+            deleted_count = qs.count()
+            qs.delete()
+        return Response({"deleted": deleted_count}, status=status.HTTP_200_OK)
 
 
 @extend_schema(tags=["schedules"])
@@ -1293,22 +1331,30 @@ class ScheduleMyView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        # Resolve the selected term (?term=<id>) or fall back to the active term.
-        term_id = request.query_params.get("term")
-        term = None
-        if term_id:
+        run_obj = None
+        run_id = request.query_params.get("run_id")
+        if request.user.is_staff and run_id:
             try:
-                term = AcademicTerm.objects.get(pk=int(term_id))
-            except (AcademicTerm.DoesNotExist, ValueError, TypeError):
-                pass
-        if term is None:
-            term = AcademicTerm.objects.filter(is_active=True).first()
+                run_obj = ScheduleRun.objects.filter(pk=int(run_id)).first()
+            except (TypeError, ValueError):
+                run_obj = None
+        else:
+            # Resolve the selected term (?term=<id>) or fall back to the active term.
+            term_id = request.query_params.get("term")
+            term = None
+            if term_id:
+                try:
+                    term = AcademicTerm.objects.get(pk=int(term_id))
+                except (AcademicTerm.DoesNotExist, ValueError, TypeError):
+                    pass
+            if term is None:
+                term = AcademicTerm.objects.filter(is_active=True).first()
 
-        run_obj = (
-            ScheduleRun.objects.filter(term=term).order_by("-created_at").first()
-            if term
-            else None
-        )
+            run_obj = (
+                ScheduleRun.objects.filter(term=term).order_by("-created_at").first()
+                if term
+                else None
+            )
         if run_obj is None:
             return Response([])
 
@@ -1930,6 +1976,12 @@ class ScheduleRunPublishView(APIView):
                         },
                         status=status.HTTP_400_BAD_REQUEST,
                     )
+
+            if published:
+                ScheduleRun.objects.filter(
+                    term_id=run_obj.term_id,
+                    published=True,
+                ).exclude(pk=run_obj.pk).update(published=False)
 
             run_obj.published = bool(published)
             run_obj.save(update_fields=["published"])
