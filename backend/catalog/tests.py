@@ -198,6 +198,44 @@ class ProfessorSubjectModalityTests(APITestCase):
         response = self.client.patch(url, {"modality": "hybrid"}, format="json")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_patch_professor_and_subject(self):
+        other_dept = Department.objects.create(name="Other Dept")
+        prof2_user = User.objects.create_user(
+            username="modprof2", email="modprof2@example.com", password="pass12345"
+        )
+        prof2 = Professors.objects.create(user=prof2_user, department=self.dept)
+        other_prof_user = User.objects.create_user(
+            username="extprof", email="extprof@example.com", password="pass12345"
+        )
+        other_prof = Professors.objects.create(user=other_prof_user, department=other_dept)
+        subj2 = Subject.objects.create(code="MOD102", title="Advanced Modality")
+        ProfessorSubject.objects.create(professor=prof2, subject=self.subject)
+
+        url = (
+            f"/api/departments/{self.dept.id}/professor-subjects/"
+            f"{self.assignment.id}/"
+        )
+
+        # Updating to a valid new professor + subject succeeds.
+        res_ok = self.client.patch(
+            url, {"professor_id": prof2.id, "subject_id": subj2.id}, format="json"
+        )
+        self.assertEqual(res_ok.status_code, status.HTTP_200_OK, res_ok.data)
+        self.assertEqual(res_ok.data["professor"], prof2.id)
+        self.assertEqual(res_ok.data["subject"], subj2.id)
+
+        # Duplicate (professor, subject) is rejected.
+        res_dup = self.client.patch(
+            url, {"professor_id": prof2.id, "subject_id": self.subject.id}, format="json"
+        )
+        self.assertEqual(res_dup.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Professor from another department is rejected.
+        res_ext = self.client.patch(
+            url, {"professor_id": other_prof.id}, format="json"
+        )
+        self.assertEqual(res_ext.status_code, status.HTTP_400_BAD_REQUEST)
+
 
 class SubjectViewSetDepartmentFilterTests(APITestCase):
     def setUp(self):
@@ -425,3 +463,181 @@ class InactiveFilteringAndDeleteGuardTests(APITestCase):
         ProfessorSubject.objects.create(professor=self.prof, subject=self.subject)
         summary = auto_assign_professors(self.term)
         self.assertEqual(summary["created"], 0)
+
+
+class RegistrarCatalogMasterDataApiTests(APITestCase):
+    def setUp(self):
+        self.registrar = User.objects.create_user(
+            username="registrar_md", password="pass", is_staff=True
+        )
+        self.client.force_authenticate(user=self.registrar)
+
+    def test_registrar_can_create_and_reactivate_inactive_section(self):
+        create_resp = self.client.post(
+            reverse("section-list"),
+            {
+                "name": "BSCS 2-Z",
+                "headcount": 35,
+                "program": "BSCS",
+                "year_level": 2,
+                "is_active": False,
+            },
+            format="json",
+        )
+        self.assertEqual(create_resp.status_code, status.HTTP_201_CREATED, create_resp.data)
+        self.assertFalse(create_resp.data["is_active"])
+        section_id = create_resp.data["id"]
+
+        patch_resp = self.client.patch(
+            reverse("section-detail", args=[section_id]),
+            {"is_active": True, "headcount": 40},
+            format="json",
+        )
+        self.assertEqual(patch_resp.status_code, status.HTTP_200_OK, patch_resp.data)
+        self.assertTrue(patch_resp.data["is_active"])
+        self.assertEqual(patch_resp.data["headcount"], 40)
+
+    def test_term_date_range_validation_enforces_school_year_bounds(self):
+        bad_range = self.client.post(
+            "/api/academics/terms/",
+            {
+                "year": 2026,
+                "semester": 1,
+                "start_date": "2026-12-20",
+                "end_date": "2026-12-20",
+            },
+            format="json",
+        )
+        self.assertEqual(bad_range.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("end_date", bad_range.data)
+
+        out_of_ay = self.client.post(
+            "/api/academics/terms/",
+            {
+                "year": 2026,
+                "semester": 1,
+                "start_date": "2025-12-15",
+                "end_date": "2028-01-10",
+            },
+            format="json",
+        )
+        self.assertEqual(out_of_ay.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("start_date", out_of_ay.data)
+        self.assertIn("end_date", out_of_ay.data)
+
+        valid_cross_year = self.client.post(
+            "/api/academics/terms/",
+            {
+                "year": 2026,
+                "semester": 2,
+                "start_date": "2027-01-10",
+                "end_date": "2027-05-20",
+            },
+            format="json",
+        )
+        self.assertEqual(
+            valid_cross_year.status_code,
+            status.HTTP_201_CREATED,
+            valid_cross_year.data,
+        )
+
+    def test_checkbox_validation_blocks_deactivating_in_use_entities_and_validates_lab(self):
+        term = AcademicTerm.objects.create(
+            year=2026,
+            semester=1,
+            start_date=date(2026, 8, 1),
+            end_date=date(2026, 12, 20),
+            is_active=True,
+        )
+        dept = Department.objects.create(name="Computing")
+        prof_user = User.objects.create_user(
+            username="in_use_prof", password="pass", first_name="Ana", last_name="Reyes"
+        )
+        prof = Professors.objects.create(user=prof_user, department=dept)
+        subject = Subject.objects.create(code="CS 201", title="Data Structures", units=3)
+        section = Section.objects.create(name="BSCS 2-A", headcount=30, term=term)
+        room = Room.objects.create(name="LAB 1", capacity=40)
+        assignment = Assignment.objects.create(
+            prof=prof, subject=subject, section=section, term=term
+        )
+        run = ScheduleRun.objects.create(
+            algorithm="greedy", status="feasible", term=term, published=True
+        )
+        ScheduledClass.objects.create(
+            run=run,
+            assignment=assignment,
+            room=room,
+            day=0,
+            start_time="08:00",
+            duration_slots=2,
+            mode="sync",
+            term=term,
+        )
+
+        # Room with active scheduled classes cannot be marked Unavailable.
+        room_resp = self.client.patch(
+            reverse("room-detail", args=[room.id]),
+            {"is_active": False},
+            format="json",
+        )
+        self.assertEqual(room_resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("is_active", room_resp.data)
+
+        # Section, Subject, and Professor with active assignments/schedules cannot be deactivated.
+        sec_resp = self.client.patch(
+            reverse("section-detail", args=[section.id]),
+            {"is_active": False},
+            format="json",
+        )
+        self.assertEqual(sec_resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("is_active", sec_resp.data)
+
+        subj_resp = self.client.patch(
+            reverse("subject-detail", args=[subject.id]),
+            {"is_active": False},
+            format="json",
+        )
+        self.assertEqual(subj_resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("is_active", subj_resp.data)
+
+        prof_resp = self.client.patch(
+            f"/api/profs/{prof.id}/",
+            {"is_active": False},
+            format="json",
+        )
+        self.assertEqual(prof_resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("is_active", prof_resp.data)
+
+        # Subject has_lab rules: requires lab_hours >= 1 when true; clears to 0 when false.
+        bad_lab = self.client.patch(
+            reverse("subject-detail", args=[subject.id]),
+            {"has_lab": True, "lab_hours": 0},
+            format="json",
+        )
+        self.assertEqual(bad_lab.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("lab_hours", bad_lab.data)
+
+        good_lab = self.client.patch(
+            reverse("subject-detail", args=[subject.id]),
+            {"has_lab": True, "lab_hours": 2},
+            format="json",
+        )
+        self.assertEqual(good_lab.status_code, status.HTTP_200_OK, good_lab.data)
+        self.assertEqual(good_lab.data["lab_hours"], 2)
+
+        cleared_lab = self.client.patch(
+            reverse("subject-detail", args=[subject.id]),
+            {"has_lab": False, "lab_hours": 2},
+            format="json",
+        )
+        self.assertEqual(cleared_lab.status_code, status.HTTP_200_OK, cleared_lab.data)
+        self.assertEqual(cleared_lab.data["lab_hours"], 0)
+
+        # Only active term cannot be deactivated directly.
+        term_resp = self.client.patch(
+            f"/api/academics/terms/{term.id}/",
+            {"is_active": False},
+            format="json",
+        )
+        self.assertEqual(term_resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("is_active", term_resp.data)

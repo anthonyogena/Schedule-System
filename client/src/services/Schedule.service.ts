@@ -220,6 +220,21 @@ class ScheduleService {
     return data;
   }
 
+  async getCandidateProfessors(opts: {
+    departmentId?: number;
+    subjectId: number;
+    termId?: number;
+  }) {
+    const params = new URLSearchParams();
+    if (opts.departmentId) params.set('department', String(opts.departmentId));
+    params.set('subject', String(opts.subjectId));
+    if (opts.termId) params.set('term', String(opts.termId));
+    const data: TeacherListItem[] = await apiAllPages(
+      `${BASE_URL}/api/profs/?${params.toString()}`
+    );
+    return data;
+  }
+
   async getUsers() {
     // /api/users/ returns all auth users (for professor user selection).
     const data: Array<{ id: number; username: string; email: string }> =
@@ -680,6 +695,7 @@ class ScheduleService {
     department?: number | null;
     building?: string;
     room_type?: string;
+    is_active?: boolean;
   }) {
     return apiJson(`${BASE_URL}/api/rooms/`, {
       method: 'POST',
@@ -720,6 +736,7 @@ class ScheduleService {
     units: number;
     lec_hours?: number;
     lab_hours?: number;
+    has_lab?: boolean;
     semester?: 1 | 2 | 3 | null;
   }) {
     return apiJson(`${BASE_URL}/api/subjects/`, {
@@ -737,6 +754,7 @@ class ScheduleService {
     units: number;
     lec_hours: number;
     lab_hours: number;
+    has_lab: boolean;
     semester: 1 | 2 | 3 | null;
     is_active: boolean;
   }>) {
@@ -762,6 +780,7 @@ class ScheduleService {
     program?: string | null;
     year_level?: number | null;
     term?: number | null;
+    is_active?: boolean;
   }) {
     return apiJson(`${BASE_URL}/api/sections/`, {
       method: 'POST',
@@ -907,6 +926,8 @@ class ScheduleService {
     departmentId: number,
     assignmentId: number,
     payload: {
+      professor_id?: number;
+      subject_id?: number;
       modality?: 'synchronous' | 'asynchronous';
       is_preferred?: boolean;
     }
@@ -963,7 +984,12 @@ class ScheduleService {
 
   async updateSectionSubject(
     id: number,
-    payload: Partial<{ is_active: boolean }>
+    payload: Partial<{
+      section: number;
+      subject: number;
+      term: number | null;
+      is_active: boolean;
+    }>
   ) {
     const data: SectionSubject = await apiJson(
       `${BASE_URL}/api/section-subjects/${id}/`,
@@ -1103,7 +1129,7 @@ class ScheduleService {
   }
 
   async deleteProfessorPreference(id: number): Promise<void> {
-    await apiFetch(`${BASE_URL}/api/professor/preferences/${id}/`, {
+    await apiVoid(`${BASE_URL}/api/professor/preferences/${id}/`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
     });

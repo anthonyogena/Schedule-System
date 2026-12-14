@@ -68,13 +68,13 @@ export function Modal({
       }}
       onClick={handleBackdropClick}
       className={cn(
-        'm-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-hidden rounded-panel border border-border bg-surface p-0 text-text-primary shadow-overlay backdrop:bg-black/40 backdrop:backdrop-blur-[2px]',
+        'm-auto max-h-[90vh] w-[calc(100%-2rem)] overflow-hidden rounded-panel border border-border bg-surface p-0 text-text-primary shadow-overlay backdrop:bg-black/40 backdrop:backdrop-blur-[2px]',
         'max-sm:mb-0 max-sm:mt-auto max-sm:max-h-[92dvh] max-sm:w-full max-sm:max-w-none max-sm:rounded-b-none',
         sizeClasses[size],
         className
       )}
     >
-      <div className='flex max-h-[calc(100dvh-2rem)] flex-col max-sm:max-h-[92dvh]'>
+      <div className='flex max-h-[90vh] flex-col max-sm:max-h-[92dvh]'>
         <div className='flex shrink-0 items-start justify-between gap-4 border-b border-border px-4 py-4 sm:px-5'>
           <div className='min-w-0'>
             <h2 id={titleId} className='text-h2 text-text-primary'>

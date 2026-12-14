@@ -40,7 +40,17 @@ class IsDepartmentHead(BasePermission):
         if hasattr(obj, "professor") and hasattr(obj.professor, "department"):
             return obj.professor.department and obj.professor.department.head == request.user
         if hasattr(obj, "prof") and hasattr(obj.prof, "department"):
-            return obj.prof.department and obj.prof.department.head == request.user
+            if obj.prof.department and obj.prof.department.head == request.user:
+                return True
+            section = getattr(obj, "section", None)
+            if section is not None and section.program:
+                from catalog.models import Department
+                from timetable.services.auto_assign import programs_for_department
+
+                for dept in Department.objects.filter(head=request.user):
+                    if section.program.upper() in programs_for_department(dept.name):
+                        return True
+            return False
         return False
 
 

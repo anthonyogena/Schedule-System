@@ -2,7 +2,8 @@
 // Full history of import batches: roll back a committed import or delete an
 // old batch log record (imported data is never removed).
 import { useState } from 'react';
-import { CalendarDays, History, Loader2, RotateCcw, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { CalendarDays, Check, Eye, History, Loader2, RotateCcw, Trash2 } from 'lucide-react';
 import { useMe } from '../../hooks/useAuth';
 import { useToast } from '../../hooks/useToast';
 import {
@@ -72,7 +73,7 @@ export default function ImportArchivePage() {
         setRollbackTarget(null);
         toast.addToast({
           type: 'success',
-          title: 'Import rolled back',
+          title: 'Import reverted',
           description: `${name} has been reverted.`,
         });
       },
@@ -80,8 +81,8 @@ export default function ImportArchivePage() {
         setRollbackTarget(null);
         toast.addToast({
           type: 'error',
-          title: 'Rollback blocked',
-          description: error.message || 'Unable to roll back this import batch.',
+          title: 'Revert blocked',
+          description: error.message || 'Unable to revert this import batch.',
         });
       },
     });
@@ -226,7 +227,7 @@ export default function ImportArchivePage() {
             <CardTitle>All import batches</CardTitle>
             <CardDescription className='mt-1'>
               Deleting a record keeps the imported data but removes the ability
-              to roll that import back.
+              to revert that import.
             </CardDescription>
           </div>
         </CardHeader>
@@ -273,7 +274,7 @@ export default function ImportArchivePage() {
                             <TD className='font-medium text-text-primary'>
                               {batchName(batch)}
                             </TD>
-                            <TD className='text-caption text-text-secondary'>
+                            <TD className='whitespace-nowrap tabular-nums text-caption text-text-secondary'>
                               {new Date(batch.created_at).toLocaleString()}
                             </TD>
                             <TD>
@@ -281,7 +282,7 @@ export default function ImportArchivePage() {
                                 tone={isRolledBack ? 'neutral' : 'success'}
                                 size='sm'
                               >
-                                {isRolledBack ? 'Rolled back' : 'Committed'}
+                                {isRolledBack ? 'Reverted' : 'Committed'}
                               </Badge>
                             </TD>
                             <TD className='text-caption text-text-secondary'>
@@ -291,30 +292,38 @@ export default function ImportArchivePage() {
                             <TD className='text-caption text-text-secondary'>
                               {batch.uploaded_by ?? '—'}
                             </TD>
-                            <TD>
-                              <div className='flex justify-end gap-2'>
-                                <Button
-                                  variant='secondary'
-                                  size='sm'
-                                  icon={
-                                    <RotateCcw size={14} aria-hidden='true' />
+                            <TD className='whitespace-nowrap'>
+                              <div className='flex items-center justify-end gap-1.5'>
+                                <button
+                                  type='button'
+                                  title={
+                                    isRolledBack
+                                      ? 'Already reverted'
+                                      : 'Revert import'
+                                  }
+                                  aria-label={
+                                    isRolledBack
+                                      ? `${batchName(batch)} already reverted`
+                                      : `Revert ${batchName(batch)}`
                                   }
                                   disabled={
                                     isRolledBack || rollbackBatch.isPending
                                   }
                                   onClick={() => setRollbackTarget(batch)}
+                                  className='inline-flex h-8 w-8 items-center justify-center rounded border border-border bg-surface-secondary text-text-secondary transition hover:bg-apple-green-50 hover:text-apple-green-700 disabled:cursor-not-allowed disabled:opacity-50'
                                 >
-                                  Rollback
-                                </Button>
-                                <Button
-                                  variant='danger'
-                                  size='sm'
-                                  icon={<Trash2 size={14} aria-hidden='true' />}
+                                  <RotateCcw size={15} aria-hidden='true' />
+                                </button>
+                                <button
+                                  type='button'
+                                  title='Delete import record'
+                                  aria-label={`Delete ${batchName(batch)}`}
                                   disabled={deleteBatch.isPending}
                                   onClick={() => setDeleteTarget(batch)}
+                                  className='inline-flex h-8 w-8 items-center justify-center rounded border border-border bg-surface-secondary text-text-secondary transition hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-50'
                                 >
-                                  Delete
-                                </Button>
+                                  <Trash2 size={15} aria-hidden='true' />
+                                </button>
                               </div>
                             </TD>
                           </TR>
@@ -341,7 +350,7 @@ export default function ImportArchivePage() {
                           tone={isRolledBack ? 'neutral' : 'success'}
                           size='sm'
                         >
-                          {isRolledBack ? 'Rolled back' : 'Committed'}
+                          {isRolledBack ? 'Reverted' : 'Committed'}
                         </Badge>
                       </div>
                       <p className='mt-2 text-caption text-text-secondary'>
@@ -360,7 +369,7 @@ export default function ImportArchivePage() {
                           disabled={isRolledBack || rollbackBatch.isPending}
                           onClick={() => setRollbackTarget(batch)}
                         >
-                          Rollback
+                          Revert
                         </Button>
                         <Button
                           variant='danger'
@@ -487,7 +496,7 @@ export default function ImportArchivePage() {
                             <TD className='text-body-sm text-text-primary'>
                               {formatAlgorithm(run.algorithm)}
                             </TD>
-                            <TD>
+                            <TD className='whitespace-nowrap'>
                               <Badge tone={statusTone} size='sm'>
                                 {statusLabel}
                               </Badge>
@@ -498,38 +507,50 @@ export default function ImportArchivePage() {
                             <TD className='text-right tabular-nums text-caption text-text-secondary'>
                               {formatRuntime(run.runtime_ms)}
                             </TD>
-                            <TD className='text-caption text-text-secondary'>
+                            <TD className='whitespace-nowrap tabular-nums text-caption text-text-secondary'>
                               {new Date(run.created_at).toLocaleString()}
                             </TD>
-                            <TD>
-                              <div className='flex justify-end gap-2'>
-                                <LinkButton
+                            <TD className='whitespace-nowrap'>
+                              <div className='flex items-center justify-end gap-1.5'>
+                                <Link
                                   to={`/registrar/schedules?run=${run.id}`}
-                                  variant='secondary'
-                                  size='sm'
+                                  title='View Schedule'
+                                  aria-label={`View Schedule #${run.id}`}
+                                  className='inline-flex h-8 w-8 items-center justify-center rounded border border-border bg-surface-secondary text-text-secondary transition hover:bg-apple-green-50 hover:text-apple-green-700'
                                 >
-                                  View Schedule
-                                </LinkButton>
+                                  <Eye size={15} aria-hidden='true' />
+                                </Link>
                                 {canPublish && (
-                                  <Button
-                                    size='sm'
-                                    loading={publishingRunId === run.id}
+                                  <button
+                                    type='button'
+                                    title='Publish schedule'
+                                    aria-label={`Publish Schedule #${run.id}`}
                                     disabled={publishRun.isPending}
                                     onClick={() => handlePublishRun(run)}
+                                    className='inline-flex h-8 w-8 items-center justify-center rounded border border-border bg-surface-secondary text-text-secondary transition hover:bg-apple-green-50 hover:text-apple-green-700 disabled:cursor-not-allowed disabled:opacity-50'
                                   >
-                                    Publish
-                                  </Button>
+                                    {publishingRunId === run.id ? (
+                                      <Loader2
+                                        size={15}
+                                        className='animate-spin'
+                                        aria-hidden='true'
+                                      />
+                                    ) : (
+                                      <Check size={15} aria-hidden='true' />
+                                    )}
+                                  </button>
                                 )}
                                 {!isActivePublished && (
-                                  <Button
-                                    variant='danger'
-                                    size='sm'
-                                    icon={<Trash2 size={14} aria-hidden='true' />}
+                                  <button
+                                    type='button'
+                                    title='Delete schedule run'
+                                    aria-label={`Delete Schedule #${run.id}`}
                                     disabled={deleteScheduleRun.isPending}
                                     onClick={() => setDeleteRunTarget(run)}
+                                    className='inline-flex h-8 w-8 items-center justify-center rounded border border-border bg-surface-secondary text-text-secondary transition hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-50'
                                   >
-                                    Delete
-                                  </Button>
+                                    <Trash2 size={15} aria-hidden='true' />
+                                  </button>
                                 )}
                               </div>
                             </TD>
@@ -629,11 +650,11 @@ export default function ImportArchivePage() {
           if (!rollbackBatch.isPending) setRollbackTarget(null);
         }}
         onConfirm={handleRollback}
-        title='Roll back import batch'
-        description={`Roll back ${
+        title='Revert import'
+        description={`Revert ${
           rollbackTarget ? batchName(rollbackTarget) : ''
-        }? Created records will be deleted and updated records restored. Imports referenced by an active ScheduleRun cannot be rolled back.`}
-        confirmLabel='Roll back'
+        }? Created records will be deleted and updated records restored. Imports referenced by an active ScheduleRun cannot be reverted.`}
+        confirmLabel='Revert import'
         tone='danger'
         loading={rollbackBatch.isPending}
       />
@@ -647,7 +668,7 @@ export default function ImportArchivePage() {
         title='Delete import record'
         description={`Delete ${
           deleteTarget ? batchName(deleteTarget) : ''
-        }? Imported data is not removed, but this import can no longer be rolled back.`}
+        }? Imported data is not removed, but this import can no longer be reverted.`}
         confirmLabel='Delete'
         tone='danger'
         loading={deleteBatch.isPending}

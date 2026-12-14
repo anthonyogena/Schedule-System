@@ -39,13 +39,23 @@ export function ClassDetailCard({ cls }: { cls: PublicClass }) {
           <p className='mt-0.5 break-words text-body-sm text-text-secondary'>
             {subject.title}
           </p>
-          {subject.description?.trim() && (
-            <p className='mt-1.5 break-words text-body-sm text-text-secondary'>
-              {subject.description.trim()}
-            </p>
-          )}
         </div>
         <ModeBadge mode={cls.mode_display} />
+      </div>
+
+      <div className='rounded-control border border-border-light bg-surface-tertiary px-3 py-2.5'>
+        <p className='text-caption font-medium uppercase tracking-wide text-text-tertiary'>
+          Description
+        </p>
+        {subject.description?.trim() ? (
+          <p className='mt-1 break-words text-body-sm text-text-secondary'>
+            {subject.description.trim()}
+          </p>
+        ) : (
+          <p className='mt-1 text-body-sm italic text-text-tertiary'>
+            No description provided.
+          </p>
+        )}
       </div>
 
       <div className='grid gap-3 rounded-card border border-border bg-surface-secondary p-3 sm:grid-cols-2 sm:p-4'>

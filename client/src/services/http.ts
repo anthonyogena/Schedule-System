@@ -165,7 +165,7 @@ export function apiErrorMessage(error: unknown): string {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       const parts = Object.entries(parsed).map(([field, value]) =>
-        `${field === 'detail' ? '' : `${field}: `}${
+        `${field === 'detail' || field === 'non_field_errors' ? '' : `${field}: `}${
           Array.isArray(value) ? value.join(' ') : String(value)
         }`
       );

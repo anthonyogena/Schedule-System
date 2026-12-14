@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.mail import send_mail
+from django.db.models import Q, Sum
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 
@@ -306,40 +307,122 @@ class ProfessorsViewSet(viewsets.ModelViewSet):
     serializer_class = ProfessorsSerializer
     permission_classes = [IsRegistrarOrReadOnly]
 
+    def _parse_int_param(self, key):
+        raw = self.request.query_params.get(key)
+        if not raw:
+            return None
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return None
+
     def get_queryset(self):
         qs = Professors.objects.select_related("user", "department").all()
-        params = self.request.query_params
-        department_id = params.get("department")
-        if department_id:
-            try:
-                department_id = int(department_id)
-            except (TypeError, ValueError):
-                # Malformed value behaves as absent so the default active-term
-                # scoping below still applies.
-                department_id = None
+        department_id = self._parse_int_param("department")
+        term_id = self._parse_int_param("term")
+        subject_id = self._parse_int_param("subject")
+
+        if subject_id is not None and self.action == "list":
+            from timetable.services.auto_assign import _subject_departments
+
+            servicing_dept_ids = _subject_departments(subject_id)
+            is_cross_dept = bool(servicing_dept_ids) and (
+                department_id is None or department_id not in servicing_dept_ids
+            )
+            candidate_q = Q(qualified_subjects__subject_id=subject_id) | Q(
+                preferences__subject_id=subject_id,
+                preferences__status__in=["submitted", "published"],
+            )
+            if department_id is not None:
+                candidate_q |= Q(department_id=department_id)
+            if is_cross_dept:
+                candidate_q |= Q(department_id__in=servicing_dept_ids)
+            return qs.filter(user__is_active=True).filter(candidate_q).distinct()
+
         if department_id is not None:
             # Department-scoped lists (e.g. department head assignment UI)
             # must see every professor of the department, including ones
             # without assignments in the active term, so the default
             # active-term filter below is skipped when this param is used.
             qs = qs.filter(department_id=department_id)
-        term_id = params.get("term")
-        include_all = str(params.get("all", "")).lower() in {"1", "true", "yes"}
+        include_all = str(self.request.query_params.get("all", "")).lower() in {
+            "1",
+            "true",
+            "yes",
+        }
         include_all = include_all and self.request.user.is_staff
-        if term_id:
-            try:
-                qs = qs.filter(assignments__term_id=int(term_id)).distinct()
-            except (TypeError, ValueError):
-                pass
+        if term_id is not None:
+            qs = qs.filter(assignments__term_id=term_id).distinct()
         elif not department_id and not include_all and self.action == "list":
             # Default active-term scoping is a list-only convenience; applying
             # it to detail routes would 404 PATCH/DELETE for professors with no
             # assignments in the active term.
             from timetable.models import AcademicTerm
+
             active_term = AcademicTerm.objects.filter(is_active=True).first()
             if active_term is not None:
                 qs = qs.filter(assignments__term=active_term).distinct()
         return qs
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        if self.action != "list":
+            return context
+        subject_id = self._parse_int_param("subject")
+        if subject_id is None:
+            return context
+
+        from catalog.models import ProfessorSubject
+        from timetable.models import AcademicTerm, MeetingSlot
+        from timetable.services.auto_assign import _subject_departments
+
+        department_id = self._parse_int_param("department")
+        term_id = self._parse_int_param("term")
+        if term_id is None:
+            active_term = AcademicTerm.objects.filter(is_active=True).first()
+            term_id = active_term.id if active_term is not None else None
+
+        servicing_dept_ids = _subject_departments(subject_id)
+        qualified_prof_ids = set(
+            ProfessorSubject.objects.filter(subject_id=subject_id).values_list(
+                "professor_id", flat=True
+            )
+        )
+        preferred_prof_ids = set(
+            ProfessorSubject.objects.filter(
+                subject_id=subject_id, is_preferred=True
+            ).values_list("professor_id", flat=True)
+        )
+        pref_qs = ProfessorPreference.objects.filter(
+            subject_id=subject_id,
+            status__in=["submitted", "published"],
+        )
+        if term_id is not None:
+            pref_qs = pref_qs.filter(term_id=term_id)
+        preferred_prof_ids |= set(pref_qs.values_list("professor_id", flat=True))
+
+        term_load_hours_map = {}
+        if term_id is not None:
+            load_rows = (
+                MeetingSlot.objects.filter(assignment__term_id=term_id)
+                .values("assignment__prof_id")
+                .annotate(hours=Sum("duration_slots"))
+            )
+            term_load_hours_map = {
+                row["assignment__prof_id"]: row["hours"] or 0 for row in load_rows
+            }
+
+        context.update(
+            {
+                "candidate_subject_id": subject_id,
+                "candidate_department_id": department_id,
+                "qualified_prof_ids": qualified_prof_ids,
+                "preferred_prof_ids": preferred_prof_ids,
+                "servicing_dept_ids": servicing_dept_ids,
+                "term_load_hours_map": term_load_hours_map,
+            }
+        )
+        return context
 
     def perform_destroy(self, instance):
         from timetable.models import ScheduledClass
@@ -403,7 +486,10 @@ class ProfessorPreferenceViewSet(viewsets.ModelViewSet):
         serializer.save()
 
     def perform_destroy(self, instance):
-        self._ensure_editable(instance)
+        if instance.status == "published":
+            raise serializers.ValidationError(
+                "Published preferences cannot be deleted."
+            )
         instance.delete()
 
     def perform_create(self, serializer):

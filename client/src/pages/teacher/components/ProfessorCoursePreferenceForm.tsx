@@ -22,6 +22,7 @@ import {
   CardBody,
   CardHeader,
   CardTitle,
+  ConfirmDialog,
   EmptyState,
   IconButton,
   Modal,
@@ -29,7 +30,7 @@ import {
   Separator,
   TextField,
 } from '../../../components/ui';
-import { ConfirmDialog } from '../../../components/shared/ConfirmDialog';
+import { apiErrorMessage } from '../../../services/http';
 import { useToast } from '../../../hooks/useToast';
 import { cn } from '../../../lib/cn';
 
@@ -323,8 +324,12 @@ export default function ProfessorCoursePreferenceForm({
         refetch();
         onChange?.();
       },
-      onError: () => {
-        toast.addToast({ type: 'error', title: 'Could not delete preference' });
+      onError: (error) => {
+        toast.addToast({
+          type: 'error',
+          title: 'Could not delete preference',
+          description: apiErrorMessage(error) || 'Please try again.',
+        });
         setDeleteTarget(null);
       },
     });
@@ -527,7 +532,7 @@ export default function ProfessorCoursePreferenceForm({
                         </Button>
                       )}
 
-                      {!readOnly && (
+                      {!readOnly && pref.status !== 'published' && (
                         <IconButton
                           label='Delete preference'
                           variant='ghost'
@@ -725,14 +730,32 @@ export default function ProfessorCoursePreferenceForm({
               ))}
             </SelectField>
             {(() => {
-              const selectedCourseDesc = courses
-                .find((course) => String(course.id) === newSubject)
-                ?.description?.trim();
-              return selectedCourseDesc ? (
-                <p className='mt-1.5 text-caption text-text-secondary'>
-                  {selectedCourseDesc}
-                </p>
-              ) : null;
+              const selectedCourse = courses.find(
+                (course) => String(course.id) === newSubject
+              );
+              if (!selectedCourse) return null;
+              return (
+                <div className='mt-2 rounded-control border border-border bg-surface-secondary p-3'>
+                  <div className='flex items-center justify-between gap-2'>
+                    <p className='text-caption font-semibold uppercase tracking-wide text-text-secondary'>
+                      Subject details
+                    </p>
+                    <Badge tone='neutral' size='sm'>
+                      {selectedCourse.units}{' '}
+                      {Number(selectedCourse.units) === 1 ? 'unit' : 'units'}
+                    </Badge>
+                  </div>
+                  {selectedCourse.description?.trim() ? (
+                    <p className='mt-1 text-body-sm text-text-secondary'>
+                      {selectedCourse.description.trim()}
+                    </p>
+                  ) : (
+                    <p className='mt-1 text-caption italic text-text-tertiary'>
+                      No description provided.
+                    </p>
+                  )}
+                </div>
+              );
             })()}
           </div>
 
@@ -760,12 +783,16 @@ export default function ProfessorCoursePreferenceForm({
       </Modal>
 
       <ConfirmDialog
-        isOpen={Boolean(deleteTarget)}
-        title='Delete preference'
-        message={`Delete the preference for ${deleteTarget?.subject_code ?? 'this subject'}? This cannot be undone.`}
-        confirmText='Delete'
-        onCancel={() => setDeleteTarget(null)}
+        open={Boolean(deleteTarget)}
+        onClose={() => {
+          if (!deleteMutation.isPending) setDeleteTarget(null);
+        }}
         onConfirm={confirmDelete}
+        title='Delete preference'
+        description={`Delete the preference for ${deleteTarget?.subject_code ?? 'this subject'}? This cannot be undone.`}
+        confirmLabel='Delete'
+        tone='danger'
+        loading={deleteMutation.isPending}
       />
     </>
   );

@@ -279,6 +279,33 @@ export function useProfessorsByDepartment(opts?: {
   });
 }
 
+export function useCandidateProfessors(opts?: {
+  departmentId?: number;
+  subjectId?: number;
+  termId?: number;
+  enabled?: boolean;
+}) {
+  const departmentId = opts?.departmentId;
+  const subjectId = opts?.subjectId;
+  const termId = opts?.termId;
+
+  return useQuery({
+    queryKey: [
+      'candidate-professors',
+      departmentId ?? null,
+      subjectId ?? null,
+      termId ?? null,
+    ],
+    queryFn: () =>
+      scheduleService.getCandidateProfessors({
+        departmentId,
+        subjectId: subjectId as number,
+        termId,
+      }),
+    enabled: (opts?.enabled ?? true) && Boolean(subjectId),
+  });
+}
+
 export function useSubjectsByDepartment(opts?: {
   departmentId?: number;
   enabled?: boolean;
@@ -766,6 +793,7 @@ export function useCreateRoom() {
       department?: number | null;
       building?: string;
       room_type?: string;
+      is_active?: boolean;
     }) => scheduleService.createRoom(payload),
     onSuccess: () => {
       invalidateScheduleData(queryClient);
@@ -817,6 +845,7 @@ export function useCreateSubject() {
       units: number;
       lec_hours?: number;
       lab_hours?: number;
+      has_lab?: boolean;
       semester?: 1 | 2 | 3 | null;
     }) => scheduleService.createSubject(payload),
     onSuccess: () => {
@@ -847,6 +876,7 @@ export function useUpdateSubject() {
         units: number;
         lec_hours: number;
         lab_hours: number;
+        has_lab: boolean;
         semester: 1 | 2 | 3 | null;
         is_active: boolean;
       }>;
@@ -894,6 +924,7 @@ export function useCreateSection() {
       program?: string | null;
       year_level?: number | null;
       term?: number | null;
+      is_active?: boolean;
     }) => scheduleService.createSection(payload),
     onSuccess: () => {
       invalidateScheduleData(queryClient);
@@ -1144,6 +1175,8 @@ export function useUpdateProfessorSubject(departmentId: number) {
     }: {
       assignmentId: number;
       payload: {
+        professor_id?: number;
+        subject_id?: number;
         modality?: 'synchronous' | 'asynchronous';
         is_preferred?: boolean;
       };
@@ -1217,7 +1250,12 @@ export function useUpdateSectionSubject() {
       payload,
     }: {
       id: number;
-      payload: Partial<{ is_active: boolean }>;
+      payload: Partial<{
+        section: number;
+        subject: number;
+        term: number | null;
+        is_active: boolean;
+      }>;
     }) => scheduleService.updateSectionSubject(id, payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['section-subjects'] });

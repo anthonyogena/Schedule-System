@@ -19,6 +19,7 @@ import {
   useBatchPublishPreferences,
 } from '../../hooks/Professor.hooks';
 import {
+  useAllAssignments,
   useDepartments,
   useExportSchedule,
   useProfessorSubjects,
@@ -200,7 +201,7 @@ function ModalityPanel({
 
   if (departmentsLoading) {
     return (
-      <Card>
+      <Card className='rounded-2xl'>
         <CardBody className='flex flex-col items-center gap-3 py-14'>
           <div className='h-8 w-8 animate-spin rounded-full border-2 border-border border-t-apple-green-600' />
           <p className='text-body-sm text-text-secondary'>
@@ -231,7 +232,7 @@ function ModalityPanel({
 
   return (
     <div className='space-y-4'>
-      <Alert tone='info' title='Room allocation impact'>
+      <Alert className='rounded-xl' tone='info' title='Room allocation impact'>
         <strong>Synchronous (On-Campus)</strong> courses require a physical
         classroom or laboratory during schedule generation.{' '}
         <strong>Asynchronous (Online / No Room)</strong> courses run online and
@@ -259,7 +260,7 @@ function ModalityPanel({
         />
       </div>
 
-      <Card className='overflow-hidden'>
+      <Card className='overflow-hidden rounded-2xl'>
         <CardHeader className='items-center'>
           <div>
             <CardTitle>Course delivery modality</CardTitle>
@@ -303,8 +304,8 @@ function ModalityPanel({
           />
         ) : (
           <>
-            <div className='hidden md:block'>
-              <TableContainer className='max-h-[32rem] overflow-y-auto rounded-none border-0'>
+            <div className='hidden p-4 pt-3 md:block'>
+              <TableContainer className='max-h-[32rem] overflow-y-auto rounded-xl border border-border'>
                 <Table aria-label='Sync and async delivery modality'>
                   <THead>
                     <TR>
@@ -478,6 +479,11 @@ export default function DepartmentHeadDashboard() {
     () => (terms ?? []).find((t) => t.is_active)?.id ?? (terms ?? [])[0]?.id ?? null,
     [terms]
   );
+  const teachingLoadsQuery = useAllAssignments({
+    termId: activeTermId,
+    departmentId: effectiveDeptId,
+    enabled: Boolean(effectiveDeptId),
+  });
 
   const activeRunId = useMemo(() => {
     const runs = scheduleRuns ?? [];
@@ -736,7 +742,11 @@ export default function DepartmentHeadDashboard() {
 
   const viewOptions: SegmentedOption<View>[] = [
     { value: 'submissions', label: 'Submissions', count: submittedCount },
-    { value: 'assignments', label: 'Teaching Loads' },
+    {
+      value: 'assignments',
+      label: 'Teaching Loads',
+      count: teachingLoadsQuery.data?.length,
+    },
     {
       value: 'qualifications',
       label: 'Subject Qualifications',
@@ -850,7 +860,7 @@ export default function DepartmentHeadDashboard() {
           </div>
 
           {selectedIds.length > 0 && (
-            <Card className='border-apple-green-200 bg-apple-green-50'>
+            <Card className='rounded-2xl border-apple-green-200 bg-apple-green-50'>
               <div className='flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between'>
                 <span className='text-body-sm font-medium text-apple-green-800'>
                   {selectedIds.length} preference
@@ -884,7 +894,7 @@ export default function DepartmentHeadDashboard() {
             </Card>
           )}
 
-          <Card className='overflow-hidden'>
+          <Card className='overflow-hidden rounded-2xl'>
             {isLoading ? (
               <div className='flex flex-col items-center justify-center gap-3 py-16'>
                 <div className='h-8 w-8 animate-spin rounded-full border-2 border-border border-t-apple-green-600' />
@@ -922,8 +932,8 @@ export default function DepartmentHeadDashboard() {
               />
             ) : (
               <>
-              <div className='hidden md:block'>
-              <TableContainer className='rounded-none border-0'>
+              <div className='hidden p-4 pt-3 md:block'>
+              <TableContainer className='rounded-xl border border-border'>
                 <Table aria-label='Professor preference submissions'>
                   <THead>
                     <TR>
@@ -976,10 +986,15 @@ export default function DepartmentHeadDashboard() {
                               )}
                             </span>
                           </TD>
-                          <TD>
+                          <TD className='max-w-xs'>
                             <div className='font-medium text-text-primary'>
                               {pref.subject_code} · {pref.subject_title}
                             </div>
+                            {pref.subject_description?.trim() && (
+                              <p className='mt-0.5 line-clamp-1 text-xs text-text-tertiary'>
+                                {pref.subject_description.trim()}
+                              </p>
+                            )}
                             <div className='text-caption text-text-tertiary'>
                               {pref.section_name || 'Subject preference (no section)'}
                             </div>
@@ -1087,6 +1102,11 @@ export default function DepartmentHeadDashboard() {
                             <span className='mt-0.5 block truncate text-caption text-text-secondary'>
                               {pref.subject_code} · {pref.subject_title}
                             </span>
+                            {pref.subject_description?.trim() && (
+                              <span className='mt-0.5 block line-clamp-1 text-xs text-text-tertiary'>
+                                {pref.subject_description.trim()}
+                              </span>
+                            )}
                             <span className='block truncate text-caption text-text-tertiary'>
                               {pref.section_name ||
                                 'Subject preference (no section)'}
@@ -1209,6 +1229,11 @@ export default function DepartmentHeadDashboard() {
                 <p className='text-body-sm font-medium text-text-primary'>
                   {reviewPreference.subject_code} · {reviewPreference.subject_title}
                 </p>
+                {reviewPreference.subject_description?.trim() && (
+                  <p className='mt-1 text-caption text-text-secondary'>
+                    {reviewPreference.subject_description.trim()}
+                  </p>
+                )}
               </div>
               <div>
                 <p className='text-caption text-text-tertiary'>Section</p>

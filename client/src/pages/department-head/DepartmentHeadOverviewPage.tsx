@@ -19,6 +19,7 @@ import {
   useTerms,
 } from '../../hooks/Schedule.hooks';
 import {
+  Alert,
   Badge,
   Button,
   Card,
@@ -152,18 +153,57 @@ export default function DepartmentHeadOverviewPage() {
         <LoadingState label='Loading department overview…' />
       ) : (
         <>
+          {pendingPrefsCount > 0 ? (
+            <Alert
+              tone='warning'
+              title={`${pendingPrefsCount} faculty preference${pendingPrefsCount === 1 ? '' : 's'} awaiting review`}
+              action={
+                <LinkButton
+                  to='/department-head/assignments?tab=submissions'
+                  size='sm'
+                  variant='secondary'
+                >
+                  Review submissions
+                </LinkButton>
+              }
+            >
+              Approve, publish, or return submitted faculty preferences before finalizing teaching loads.
+            </Alert>
+          ) : loadStatus === 'draft' && assignedLoadsCount > 0 ? (
+            <Alert
+              tone='info'
+              title='Department teaching loads are still in draft'
+              action={
+                <LinkButton
+                  to='/department-head/assignments?tab=loads'
+                  size='sm'
+                  variant='secondary'
+                >
+                  Review &amp; submit
+                </LinkButton>
+              }
+            >
+              {assignedLoadsCount} section load{assignedLoadsCount === 1 ? '' : 's'} assigned for{' '}
+              {activeTerm?.name ?? 'the active term'}. Submit to the Registrar when ready.
+            </Alert>
+          ) : null}
+
           <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4'>
             <StatCard
               icon={Clock}
               label='Pending Preferences'
               value={pendingPrefsCount}
               hint={`${publishedPrefsCount} published`}
+              className='p-4 sm:p-4'
+              valueClassName='text-xl font-semibold leading-snug truncate'
             />
             <StatCard
               icon={BookOpen}
               label='Assigned Teaching Loads'
               value={assignedLoadsCount}
               hint='Section loads this term'
+              className='p-4 sm:p-4'
+              valueClassName='text-xl font-semibold leading-snug truncate'
             />
             <StatCard
               icon={
@@ -182,22 +222,26 @@ export default function DepartmentHeadOverviewPage() {
                     ? 'Ready for Registrar scheduling'
                     : 'Editable department draft'
               }
+              className='p-4 sm:p-4'
+              valueClassName='text-xl font-semibold leading-snug truncate'
             />
             <StatCard
               icon={Calendar}
               label='Active Term'
               value={activeTerm?.name ?? 'None'}
               hint={activeTerm?.is_active ? 'Currently active' : 'Latest term'}
+              className='p-4 sm:p-4'
+              valueClassName='text-xl font-semibold leading-snug truncate'
             />
           </div>
 
           <div className='grid grid-cols-1 gap-4 md:grid-cols-3'>
-            <Card className='flex flex-col'>
-              <CardBody className='flex flex-1 flex-col justify-between gap-4'>
+            <Card className='flex min-h-[14.5rem] flex-col'>
+              <CardBody className='flex flex-1 flex-col justify-between gap-4 p-6'>
                 <div className='space-y-2'>
                   <div className='flex items-center justify-between gap-2'>
-                    <span className='grid h-10 w-10 place-items-center rounded-control bg-apple-green-50 text-apple-green-700'>
-                      <ClipboardList size={19} aria-hidden='true' />
+                    <span className='grid h-9 w-9 place-items-center rounded-control bg-apple-green-50 text-apple-green-700'>
+                      <ClipboardList size={17} aria-hidden='true' />
                     </span>
                     <Badge tone={pendingPrefsCount > 0 ? 'warning' : 'neutral'} size='sm'>
                       Step 1
@@ -208,10 +252,16 @@ export default function DepartmentHeadOverviewPage() {
                     Approve, publish, or return faculty schedule and subject
                     preferences for the active term.
                   </p>
+                  <p className='pt-1 text-caption font-medium text-text-tertiary'>
+                    {pendingPrefsCount > 0
+                      ? `${pendingPrefsCount} pending review · ${publishedPrefsCount} published`
+                      : `${publishedPrefsCount} published · all caught up`}
+                  </p>
                 </div>
                 <LinkButton
                   to='/department-head/assignments?tab=submissions'
                   variant='secondary'
+                  size='sm'
                   icon={<ArrowRight size={15} aria-hidden='true' />}
                   className='w-full justify-between'
                 >
@@ -220,12 +270,12 @@ export default function DepartmentHeadOverviewPage() {
               </CardBody>
             </Card>
 
-            <Card className='flex flex-col'>
-              <CardBody className='flex flex-1 flex-col justify-between gap-4'>
+            <Card className='flex min-h-[14.5rem] flex-col'>
+              <CardBody className='flex flex-1 flex-col justify-between gap-4 p-6'>
                 <div className='space-y-2'>
                   <div className='flex items-center justify-between gap-2'>
-                    <span className='grid h-10 w-10 place-items-center rounded-control bg-apple-green-50 text-apple-green-700'>
-                      <BookOpen size={19} aria-hidden='true' />
+                    <span className='grid h-9 w-9 place-items-center rounded-control bg-apple-green-50 text-apple-green-700'>
+                      <BookOpen size={17} aria-hidden='true' />
                     </span>
                     <Badge tone='success' size='sm'>
                       Steps 2 &amp; 3
@@ -238,10 +288,15 @@ export default function DepartmentHeadOverviewPage() {
                     Add or auto-assign term section loads, configure delivery modes,
                     and submit finalized loads to the Registrar.
                   </p>
+                  <p className='pt-1 text-caption font-medium text-text-tertiary'>
+                    {assignedLoadsCount} section load{assignedLoadsCount === 1 ? '' : 's'} · Status:{' '}
+                    {loadStatusLabel}
+                  </p>
                 </div>
                 <LinkButton
                   to='/department-head/assignments?tab=loads'
                   variant='primary'
+                  size='sm'
                   icon={<ArrowRight size={15} aria-hidden='true' />}
                   className='w-full justify-between'
                 >
@@ -250,12 +305,12 @@ export default function DepartmentHeadOverviewPage() {
               </CardBody>
             </Card>
 
-            <Card className='flex flex-col'>
-              <CardBody className='flex flex-1 flex-col justify-between gap-4'>
+            <Card className='flex min-h-[14.5rem] flex-col'>
+              <CardBody className='flex flex-1 flex-col justify-between gap-4 p-6'>
                 <div className='space-y-2'>
                   <div className='flex items-center justify-between gap-2'>
-                    <span className='grid h-10 w-10 place-items-center rounded-control bg-apple-green-50 text-apple-green-700'>
-                      <CalendarDays size={19} aria-hidden='true' />
+                    <span className='grid h-9 w-9 place-items-center rounded-control bg-apple-green-50 text-apple-green-700'>
+                      <CalendarDays size={17} aria-hidden='true' />
                     </span>
                     <Badge tone='neutral' size='sm'>
                       Timetable
@@ -268,10 +323,16 @@ export default function DepartmentHeadOverviewPage() {
                     Browse all generated classes for your department by section or
                     switch to your own teaching schedule.
                   </p>
+                  <p className='pt-1 text-caption font-medium text-text-tertiary'>
+                    {activeRunId
+                      ? `Schedule run #${activeRunId} available`
+                      : 'No schedule generated yet'}
+                  </p>
                 </div>
                 <LinkButton
                   to='/department-head/schedules'
                   variant='secondary'
+                  size='sm'
                   icon={<ArrowRight size={15} aria-hidden='true' />}
                   className='w-full justify-between'
                 >

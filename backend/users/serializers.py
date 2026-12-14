@@ -33,6 +33,10 @@ class ProfessorsSerializer(serializers.ModelSerializer):
     is_active = _UserActiveField(required=False)
     role = serializers.SerializerMethodField(read_only=True)
     is_department_head = serializers.SerializerMethodField(read_only=True)
+    term_load_hours = serializers.SerializerMethodField(read_only=True)
+    is_qualified_for_subject = serializers.SerializerMethodField(read_only=True)
+    is_preferred_for_subject = serializers.SerializerMethodField(read_only=True)
+    is_servicing_department = serializers.SerializerMethodField(read_only=True)
     
     user_email = serializers.EmailField(write_only=True, required=False)
     user_password = serializers.CharField(
@@ -71,13 +75,56 @@ class ProfessorsSerializer(serializers.ModelSerializer):
             "is_active",
             "role",
             "is_department_head",
+            "term_load_hours",
+            "is_qualified_for_subject",
+            "is_preferred_for_subject",
+            "is_servicing_department",
             "user_email",
             "user_password",
             "password",
             "user_is_staff",
             "department_head",
         ]
-        read_only_fields = ["id", "user", "user_id", "username", "full_name", "email", "is_staff", "role", "is_department_head"]
+        read_only_fields = [
+            "id",
+            "user",
+            "user_id",
+            "username",
+            "full_name",
+            "email",
+            "is_staff",
+            "role",
+            "is_department_head",
+            "term_load_hours",
+            "is_qualified_for_subject",
+            "is_preferred_for_subject",
+            "is_servicing_department",
+        ]
+
+    def get_term_load_hours(self, obj):
+        if "term_load_hours_map" not in self.context:
+            return None
+        return self.context["term_load_hours_map"].get(obj.id, 0)
+
+    def get_is_qualified_for_subject(self, obj):
+        if "qualified_prof_ids" not in self.context:
+            return False
+        return obj.id in self.context["qualified_prof_ids"]
+
+    def get_is_preferred_for_subject(self, obj):
+        if "preferred_prof_ids" not in self.context:
+            return False
+        return obj.id in self.context["preferred_prof_ids"]
+
+    def get_is_servicing_department(self, obj):
+        if "servicing_dept_ids" not in self.context:
+            return False
+        candidate_dept = self.context.get("candidate_department_id")
+        return (
+            obj.department_id is not None
+            and obj.department_id in self.context["servicing_dept_ids"]
+            and obj.department_id != candidate_dept
+        )
 
     def get_full_name(self, obj):
         full_name = obj.user.get_full_name().strip()
@@ -157,6 +204,34 @@ class ProfessorsSerializer(serializers.ModelSerializer):
             )
         professor.department.head = professor.user
         professor.department.save(update_fields=["head"])
+
+    def validate(self, attrs):
+        if (
+            self.instance is not None
+            and attrs.get("is_active") is False
+            and self.instance.user.is_active
+        ):
+            from timetable.models import AcademicTerm, Assignment, ScheduledClass
+
+            active_term = AcademicTerm.objects.filter(is_active=True).first()
+            if active_term and (
+                Assignment.objects.filter(
+                    prof=self.instance, term=active_term
+                ).exists()
+                or ScheduledClass.objects.filter(
+                    assignment__prof=self.instance, term=active_term
+                ).exists()
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "is_active": (
+                            "This professor has active teaching loads or "
+                            "scheduled classes in the current term and cannot "
+                            "be marked inactive."
+                        )
+                    }
+                )
+        return attrs
 
     def update(self, instance, validated_data):
         user_password = validated_data.pop("user_password", None)

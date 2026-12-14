@@ -179,17 +179,19 @@ export default function TeacherSchedulesPage({
 
   const scopedSchedules = useMemo(
     () =>
-      effectiveScope === 'department'
-        ? sortedSchedules.filter((schedule) => {
-            if (programFilter && programForSchedule(schedule) !== programFilter) {
-              return false;
-            }
-            if (sectionFilter && String(schedule.section_id) !== sectionFilter) {
-              return false;
-            }
-            return true;
-          })
-        : sortedSchedules,
+      sortedSchedules.filter((schedule) => {
+        if (
+          effectiveScope === 'department' &&
+          programFilter &&
+          programForSchedule(schedule) !== programFilter
+        ) {
+          return false;
+        }
+        if (sectionFilter && String(schedule.section_id) !== sectionFilter) {
+          return false;
+        }
+        return true;
+      }),
     [sortedSchedules, effectiveScope, programFilter, sectionFilter]
   );
 
@@ -246,7 +248,7 @@ export default function TeacherSchedulesPage({
   const activeTerm = (terms ?? []).find((term) => term.is_active);
   const termLabel = activeTerm?.name ?? 'No active term';
   const showProfInBlock = isDepartmentHeadView && effectiveScope === 'department';
-  const showCardView = isDepartmentHeadView && viewMode === 'list';
+  const showCardView = viewMode === 'list';
 
   return (
     <section className='w-full space-y-6'>
@@ -307,105 +309,112 @@ export default function TeacherSchedulesPage({
         />
       ) : (
         <>
-          {isDepartmentHeadView ? (
-            <div className='space-y-3 rounded-card border border-border bg-surface p-3 sm:p-4'>
-              <div className='flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between'>
-                {effectiveScope === 'department' ? (
-                  <div className='flex flex-col gap-3 sm:flex-row sm:items-end'>
-                    <SelectField
-                      id='dept-schedule-program'
-                      label='Program'
-                      value={programFilter}
-                      onValueChange={(value) => {
-                        setProgramFilter(value);
-                        setSectionFilter('');
-                        setViewMode('list');
-                      }}
-                      containerClassName='w-full sm:w-40'
-                      className='max-sm:h-9'
-                    >
-                      <option value=''>All Programs</option>
-                      {programOptions.map((program) => (
-                        <option key={program} value={program}>
-                          {program}
-                        </option>
-                      ))}
-                    </SelectField>
-                    <SelectField
-                      id='dept-schedule-section'
-                      label='Section'
-                      value={sectionFilter}
-                      onValueChange={(value) => {
-                        setSectionFilter(value);
-                        setViewMode(value === '' ? 'list' : 'grid');
-                      }}
-                      containerClassName='w-full sm:w-56'
-                      className='max-sm:h-9'
-                    >
-                      <option value=''>All Sections</option>
-                      {sectionOptions.map(([id, name]) => (
-                        <option key={id} value={String(id)}>
-                          {name}
-                        </option>
-                      ))}
-                    </SelectField>
-                  </div>
-                ) : (
-                  <p className='text-body-sm text-text-secondary'>
-                    Showing {filteredSchedules.length} personal class
+          <div className='space-y-3 rounded-card border border-border bg-surface p-3 sm:p-4'>
+            <div className='flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between'>
+              {effectiveScope === 'department' ? (
+                <div className='flex flex-col gap-3 sm:flex-row sm:items-end'>
+                  <SelectField
+                    id='dept-schedule-program'
+                    label='Program'
+                    searchable
+                    value={programFilter}
+                    onValueChange={(value) => {
+                      setProgramFilter(value);
+                      setSectionFilter('');
+                      setViewMode('list');
+                    }}
+                    containerClassName='w-full sm:w-40'
+                    className='max-sm:h-9'
+                  >
+                    <option value=''>All Programs</option>
+                    {programOptions.map((program) => (
+                      <option key={program} value={program}>
+                        {program}
+                      </option>
+                    ))}
+                  </SelectField>
+                  <SelectField
+                    id='dept-schedule-section'
+                    label='Section'
+                    value={sectionFilter}
+                    onValueChange={(value) => {
+                      setSectionFilter(value);
+                      setViewMode(value === '' ? 'list' : 'grid');
+                    }}
+                    containerClassName='w-full sm:w-56'
+                    className='max-sm:h-9'
+                  >
+                    <option value=''>All Sections</option>
+                    {sectionOptions.map(([id, name]) => (
+                      <option key={id} value={String(id)}>
+                        {name}
+                      </option>
+                    ))}
+                  </SelectField>
+                </div>
+              ) : (
+                <div className='flex flex-col gap-3 sm:flex-row sm:items-end'>
+                  <SelectField
+                    id='personal-schedule-section'
+                    label='Section'
+                    value={sectionFilter}
+                    onValueChange={(value) => setSectionFilter(value)}
+                    containerClassName='w-full sm:w-56'
+                    className='max-sm:h-9'
+                  >
+                    <option value=''>All Sections</option>
+                    {sectionOptions.map(([id, name]) => (
+                      <option key={id} value={String(id)}>
+                        {name}
+                      </option>
+                    ))}
+                  </SelectField>
+                  <p className='text-body-sm text-text-secondary sm:pb-2'>
+                    Showing {filteredSchedules.length} class
                     {filteredSchedules.length === 1 ? '' : 'es'}
                   </p>
-                )}
-
-                <div className='hidden items-center gap-2 lg:flex'>
-                  <Button
-                    type='button'
-                    size='sm'
-                    variant='secondary'
-                    icon={
-                      viewMode === 'grid' ? (
-                        <List size={15} aria-hidden='true' />
-                      ) : (
-                        <LayoutGrid size={15} aria-hidden='true' />
-                      )
-                    }
-                    onClick={() => {
-                      if (viewMode === 'list') {
-                        if (
-                          effectiveScope === 'department' &&
-                          !sectionFilter &&
-                          sectionOptions.length > 0
-                        ) {
-                          setSectionFilter(String(sectionOptions[0][0]));
-                        }
-                        setViewMode('grid');
-                      } else {
-                        setViewMode('list');
-                      }
-                    }}
-                  >
-                    {viewMode === 'grid' ? 'List View' : 'Grid View'}
-                  </Button>
                 </div>
-              </div>
+              )}
 
-              <SegmentedControl
-                label='Filter by day'
-                options={dayOptions}
-                value={dayFilter}
-                onChange={setDayFilter}
-              />
+              <div className='hidden items-center gap-2 lg:flex'>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='secondary'
+                  icon={
+                    viewMode === 'grid' ? (
+                      <List size={15} aria-hidden='true' />
+                    ) : (
+                      <LayoutGrid size={15} aria-hidden='true' />
+                    )
+                  }
+                  onClick={() => {
+                    if (viewMode === 'list') {
+                      if (
+                        effectiveScope === 'department' &&
+                        !sectionFilter &&
+                        sectionOptions.length > 0
+                      ) {
+                        setSectionFilter(String(sectionOptions[0][0]));
+                      }
+                      setViewMode('grid');
+                    } else {
+                      setViewMode('list');
+                    }
+                  }}
+                >
+                  {viewMode === 'grid' ? 'List View' : 'Grid View'}
+                </Button>
+              </div>
             </div>
-          ) : (
-            <div className='lg:hidden'>
-              <SegmentedControl
-                label='Filter by day'
-                options={dayOptions}
-                value={dayFilter}
-                onChange={setDayFilter}
-              />
-            </div>
-          )}
+
+            <SegmentedControl
+              label='Filter by day'
+              options={dayOptions}
+              value={dayFilter}
+              onChange={setDayFilter}
+            />
+          </div>
 
           {filteredSchedules.length === 0 ? (
             <EmptyState
@@ -418,7 +427,13 @@ export default function TeacherSchedulesPage({
               {showCardView && (
                 <div className='hidden md:block'>
                   <TableContainer className='max-h-[32rem] overflow-y-auto'>
-                    <Table aria-label='Department schedule list'>
+                    <Table
+                      aria-label={
+                        effectiveScope === 'department'
+                          ? 'Department schedule list'
+                          : 'My schedule list'
+                      }
+                    >
                       <THead>
                         <TR className='hover:bg-transparent'>
                           <TH className='sticky top-0 z-10 bg-surface-tertiary'>Day</TH>

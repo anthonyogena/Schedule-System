@@ -330,6 +330,10 @@ export interface TeacherListItem {
   department_name: string;
   is_active?: boolean;
   is_department_head?: boolean;
+  term_load_hours?: number | null;
+  is_qualified_for_subject?: boolean;
+  is_preferred_for_subject?: boolean;
+  is_servicing_department?: boolean;
 }
 
 export interface RegistrarSchedulePayload {

@@ -19,10 +19,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework import viewsets
 
-from catalog.models import Department, Room, Section, Subject, program_from_name
+from catalog.models import Department, ProfessorSubject, Room, Section, Subject, program_from_name
 from core.permissions import IsOwnerOrRegistrar, IsRegistrar, IsRegistrarOrReadOnly, IsProfessor, IsPublicReadOnly
 from data_transfer.models import ImportBatch
-from users.models import Professors
+from users.models import ProfessorPreference, Professors
 from users.permissions import IsDepartmentHead
 from rest_framework.permissions import IsAuthenticated
 
@@ -36,7 +36,11 @@ from .scenario_builder import (
     build_scenario_from_published_preferences,
     department_assignment_q,
 )
-from .services.auto_assign import auto_assign_professors, programs_for_department
+from .services.auto_assign import (
+    _subject_departments,
+    auto_assign_professors,
+    programs_for_department,
+)
 from .services.feasibility import check_feasibility
 from .services.unplaced import (
     describe_unplaced,
@@ -110,15 +114,17 @@ def _ensure_department_loads_editable(department, term):
         )
 
 
-def _validate_dept_head_assignment(user, prof, section, term):
-    """Ensure a Department Head only mutates assignments inside their own department."""
+def _validate_dept_head_assignment(user, prof, subject, section, term):
+    """Ensure a Department Head only mutates assignments for their department's sections.
+
+    Own-department faculty are always eligible. For cross-department or
+    General Education servicing courses, faculty belonging to the servicing
+    department, holding a qualification, or holding a published preference
+    for the subject may also be assigned to the department's own sections.
+    """
     headed = Department.objects.filter(head=user).first()
     if headed is None:
         raise PermissionDenied("Only department heads can manage department assignments.")
-    if prof.department_id != headed.id:
-        raise ValidationError(
-            {"prof": f"You can only assign professors from {headed.name}."}
-        )
     programs = programs_for_department(headed.name)
     if programs and section.program and section.program.upper() not in programs:
         raise ValidationError(
@@ -128,6 +134,34 @@ def _validate_dept_head_assignment(user, prof, section, term):
                 )
             }
         )
+    if prof.department_id != headed.id:
+        servicing_depts = _subject_departments(subject.id) if subject is not None else set()
+        is_qualified = (
+            subject is not None
+            and ProfessorSubject.objects.filter(professor=prof, subject=subject).exists()
+        )
+        is_servicing_dept = (
+            prof.department_id is not None
+            and prof.department_id in servicing_depts
+            and headed.id not in servicing_depts
+        )
+        has_approved_pref = (
+            subject is not None
+            and ProfessorPreference.objects.filter(
+                professor=prof,
+                subject=subject,
+                status="published",
+            ).exists()
+        )
+        if not (is_qualified or is_servicing_dept or has_approved_pref):
+            raise ValidationError(
+                {
+                    "prof": (
+                        f"You can only assign professors from {headed.name} or "
+                        "qualified servicing faculty for this subject."
+                    )
+                }
+            )
     _ensure_department_loads_editable(headed, term)
     return headed
 
@@ -169,11 +203,12 @@ class AssignmentViewSet(viewsets.ModelViewSet):
                 qs = qs.filter(term=active_term)
         department_id = self.request.query_params.get("department_id")
         if not self.request.user.is_staff:
-            # A department head only ever sees their own department's loads,
-            # even if they pass a foreign department_id.
+            # A department head only ever sees their own department's loads
+            # (own faculty + servicing faculty teaching their sections), even
+            # if they pass a foreign department_id.
             headed = Department.objects.filter(head=self.request.user).first()
             if headed is not None:
-                qs = qs.filter(prof__department_id=headed.id)
+                qs = qs.filter(department_assignment_q(headed)).distinct()
             elif department_id:
                 try:
                     qs = qs.filter(prof__department_id=int(department_id))
@@ -192,6 +227,7 @@ class AssignmentViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         prof = serializer.validated_data["prof"]
+        subject = serializer.validated_data["subject"]
         section = serializer.validated_data["section"]
         term = (
             serializer.validated_data.get("term")
@@ -199,7 +235,9 @@ class AssignmentViewSet(viewsets.ModelViewSet):
             or AcademicTerm.objects.filter(is_active=True).first()
         )
         if not self.request.user.is_staff:
-            _validate_dept_head_assignment(self.request.user, prof, section, term)
+            _validate_dept_head_assignment(
+                self.request.user, prof, subject, section, term
+            )
         try:
             serializer.save(term=term)
         except IntegrityError:
@@ -215,6 +253,7 @@ class AssignmentViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         instance = serializer.instance
         prof = serializer.validated_data.get("prof", instance.prof)
+        subject = serializer.validated_data.get("subject", instance.subject)
         section = serializer.validated_data.get("section", instance.section)
         term = (
             serializer.validated_data.get("term", instance.term)
@@ -222,7 +261,9 @@ class AssignmentViewSet(viewsets.ModelViewSet):
             or AcademicTerm.objects.filter(is_active=True).first()
         )
         if not self.request.user.is_staff:
-            _validate_dept_head_assignment(self.request.user, prof, section, term)
+            _validate_dept_head_assignment(
+                self.request.user, prof, subject, section, term
+            )
         try:
             serializer.save(term=term)
         except IntegrityError:
@@ -238,7 +279,11 @@ class AssignmentViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         if not self.request.user.is_staff:
             _validate_dept_head_assignment(
-                self.request.user, instance.prof, instance.section, instance.term
+                self.request.user,
+                instance.prof,
+                instance.subject,
+                instance.section,
+                instance.term,
             )
             if ScheduledClass.objects.filter(assignment=instance).exists():
                 raise ValidationError(
@@ -271,7 +316,18 @@ class AssignmentViewSet(viewsets.ModelViewSet):
         )
         if not request.user.is_staff:
             department = Department.objects.filter(head=request.user).first()
-            if department is None or assignment.prof.department_id != department.id:
+            programs = (
+                programs_for_department(department.name) if department is not None else set()
+            )
+            belongs_to_dept_section = bool(
+                programs
+                and assignment.section.program
+                and assignment.section.program.upper() in programs
+            )
+            if department is None or (
+                assignment.prof.department_id != department.id
+                and not belongs_to_dept_section
+            ):
                 raise PermissionDenied(
                     "Department heads can only edit their own department's "
                     "assignments."

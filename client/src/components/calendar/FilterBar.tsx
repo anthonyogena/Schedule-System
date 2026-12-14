@@ -67,6 +67,7 @@ export function FilterBar({
           </label>
           <Select
             aria-label='Program'
+            searchable
             value={selectedDepartment || 'all'}
             onValueChange={onDepartmentChange}
             className='h-9 sm:h-10 rounded-lg border-border text-xs'

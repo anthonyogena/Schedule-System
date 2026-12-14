@@ -908,38 +908,61 @@ export default function RegistrarTimetablePage() {
         ))}
 
       {unplacedMeetings.length > 0 && (
-        <Alert tone='warning' title='Unplaced classes'>
-          <p>
-            {unplacedMeetings.length} meeting
-            {unplacedMeetings.length === 1 ? '' : 's'} could not be placed in the
-            active run. Resolve them one by one, or re-run generation with
-            auto-assign.
-          </p>
-          <ul className='mt-1 max-h-48 space-y-1.5 overflow-y-auto pr-1'>
+        <Card className='border-warning-border bg-warning-soft/30 p-4'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <div className='flex min-w-0 flex-wrap items-center gap-2'>
+              <AlertTriangle
+                size={17}
+                className='shrink-0 text-warning'
+                aria-hidden='true'
+              />
+              <h2 className='text-body font-semibold text-text-primary'>
+                Unplaced classes
+              </h2>
+              <Badge tone='warning' size='sm'>
+                {unplacedMeetings.length}
+              </Badge>
+              <span className='text-caption text-text-secondary'>
+                Resolve individually or re-run with auto-assign.
+              </span>
+            </div>
+            <LinkButton
+              to='/registrar/schedule-management'
+              size='sm'
+              variant='secondary'
+              className='whitespace-nowrap'
+              icon={<Sparkles size={14} aria-hidden='true' />}
+            >
+              Re-run with auto-assign
+            </LinkButton>
+          </div>
+          <ul className='mt-3 max-h-48 divide-y divide-border-light overflow-y-auto rounded-control border border-border-light bg-surface'>
             {unplacedMeetings.map((meeting) => (
               <li
                 key={meeting.meeting_id}
-                className='flex flex-wrap items-start justify-between gap-2'
+                className='flex flex-wrap items-center justify-between gap-2 px-3 py-2'
               >
-                <span>
-                  <span className='font-medium text-text-primary'>
+                <div className='min-w-0'>
+                  <p className='truncate text-body-sm font-medium text-text-primary'>
                     {meeting.subject_code} — {meeting.subject_name}
-                  </span>
-                  <span className='block text-caption text-text-secondary'>
+                  </p>
+                  <p className='text-caption text-text-secondary'>
                     {meeting.section_name} ·{' '}
                     {meeting.prof_label?.trim()
                       ? `Prof. ${cleanTeacherName(meeting.prof_label.trim())}`
                       : 'Unassigned professor'}{' '}
                     · {meeting.hours}h
-                  </span>
-                  <span className='block text-caption text-text-tertiary'>
-                    {meeting.reason}
-                  </span>
-                </span>
+                  </p>
+                  {meeting.reason && (
+                    <p className='text-caption text-text-tertiary'>
+                      {meeting.reason}
+                    </p>
+                  )}
+                </div>
                 <Button
                   size='sm'
                   variant='secondary'
-                  className='h-8 px-2 text-xs'
+                  className='shrink-0 whitespace-nowrap'
                   disabled={meeting.assignment_id <= 0}
                   onClick={() => setResolvingMeeting(meeting)}
                 >
@@ -948,14 +971,7 @@ export default function RegistrarTimetablePage() {
               </li>
             ))}
           </ul>
-          <LinkButton
-            to='/registrar/schedule-management'
-            className='mt-2'
-            icon={<Sparkles size={16} aria-hidden='true' />}
-          >
-            Re-run with auto-assign
-          </LinkButton>
-        </Alert>
+        </Card>
       )}
 
       <div className='space-y-2 rounded-card border border-border bg-surface p-2.5 sm:p-4'>
@@ -1001,6 +1017,7 @@ export default function RegistrarTimetablePage() {
                 <SelectField
                   id='timetable-program'
                   label='Program'
+                  searchable
                   value={programFilter}
                   onChange={(event) => {
                     setProgramFilter(event.target.value);

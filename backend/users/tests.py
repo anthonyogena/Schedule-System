@@ -781,6 +781,28 @@ class PreferenceReviewFlowTests(APITestCase):
         self.assertEqual(item.action, "reject")
         self.assertEqual(item.notes, "No.")
 
+    def test_professor_can_delete_submitted_preference(self):
+        self._submit()
+        self.client.force_authenticate(user=self.prof.user)
+        response = self.client.delete(
+            reverse("professor-preference-detail", args=[self.pref.id])
+        )
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(ProfessorPreference.objects.count(), 0)
+        self.assertEqual(SubmissionItem.objects.count(), 0)
+
+    def test_professor_cannot_delete_published_preference(self):
+        self._submit()
+        self.client.force_authenticate(user=self.head)
+        self.client.post(self.publish_url, {"action": "publish"}, format="json")
+
+        self.client.force_authenticate(user=self.prof.user)
+        response = self.client.delete(
+            reverse("professor-preference-detail", args=[self.pref.id])
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(ProfessorPreference.objects.filter(pk=self.pref.id).exists())
+
 
 class ProfessorPreferenceNullSectionTests(APITestCase):
     """Imported preferred-subject rows have section=None; the API contract

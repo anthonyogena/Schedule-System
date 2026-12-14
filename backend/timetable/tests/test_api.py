@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
 
-from catalog.models import Department, ProfessorSubject, Room, Section, Subject
+from catalog.models import Department, ProfessorSubject, Room, Section, SectionSubject, Subject
 from timetable.models import (
     AcademicTerm,
     Assignment,
@@ -205,6 +205,68 @@ class AvailabilityApiTests(ApiTestCase):
         response = self.client.post("/api/availability-windows/", payload)
         self.assertEqual(response.status_code, 400)
         self.assertIn("end_time", response.data)
+
+    def test_half_hour_availability_window_accepted(self):
+        self.auth(self.prof_token)
+        payload = self._payload(self.prof.id)
+        payload.update(start_time="07:30:00", end_time="17:30:00")
+        response = self.client.post("/api/availability-windows/", payload)
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["start_time"], "07:30:00")
+        self.assertEqual(response.data["end_time"], "17:30:00")
+
+    def test_availability_outside_operating_hours_returns_400(self):
+        self.auth(self.prof_token)
+        early = self._payload(self.prof.id)
+        early.update(start_time="06:30:00", end_time="12:00:00")
+        early_res = self.client.post("/api/availability-windows/", early)
+        self.assertEqual(early_res.status_code, 400)
+        self.assertIn("start_time", early_res.data)
+
+        late = self._payload(self.prof.id)
+        late.update(start_time="15:00:00", end_time="20:30:00")
+        late_res = self.client.post("/api/availability-windows/", late)
+        self.assertEqual(late_res.status_code, 400)
+        self.assertIn("end_time", late_res.data)
+
+    def test_availability_shorter_than_30_minutes_returns_400(self):
+        self.auth(self.prof_token)
+        payload = self._payload(self.prof.id)
+        payload.update(start_time="08:00:00", end_time="08:15:00")
+        response = self.client.post("/api/availability-windows/", payload)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("end_time", response.data)
+
+    def test_overlapping_availability_window_returns_400_but_adjacent_and_self_update_allowed(self):
+        self.auth(self.prof_token)
+        first = AvailabilityWindow.objects.create(
+            prof=self.prof, day=2, start_time=time(8, 0), end_time=time(12, 0)
+        )
+        overlap_payload = {
+            "prof": self.prof.id,
+            "day": 2,
+            "start_time": "11:30:00",
+            "end_time": "14:00:00",
+            "is_preferred": False,
+        }
+        overlap_res = self.client.post("/api/availability-windows/", overlap_payload)
+        self.assertEqual(overlap_res.status_code, 400)
+
+        adjacent_payload = {
+            "prof": self.prof.id,
+            "day": 2,
+            "start_time": "12:00:00",
+            "end_time": "17:30:00",
+            "is_preferred": False,
+        }
+        adjacent_res = self.client.post("/api/availability-windows/", adjacent_payload)
+        self.assertEqual(adjacent_res.status_code, 201, adjacent_res.data)
+
+        update_res = self.client.patch(
+            f"/api/availability-windows/{first.pk}/",
+            {"start_time": "07:30:00", "end_time": "11:30:00"},
+        )
+        self.assertEqual(update_res.status_code, 200, update_res.data)
 
     def test_prof_cannot_transfer_availability_on_update(self):
         other_user = User.objects.create_user(username="prof2", password="pass12345")
@@ -926,6 +988,175 @@ class AssignmentApiTests(ApiTestCase):
         )
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["section_headcount"], 30)
+
+    def test_rejects_non_curriculum_subject_when_section_has_curriculum(self):
+        subject_a = Subject.objects.create(code="CC101", title="Intro", units=3)
+        subject_b = Subject.objects.create(code="CC102", title="Non-Curriculum", units=3)
+        term = AcademicTerm.objects.create(
+            year=2026,
+            semester=1,
+            start_date="2026-08-01",
+            end_date="2026-12-20",
+            is_active=True,
+        )
+        section_with_curr = Section.objects.create(
+            name="BSIT-1A", headcount=30, term=term
+        )
+        SectionSubject.objects.create(
+            section=section_with_curr, subject=subject_a, term=term
+        )
+        section_without_curr = Section.objects.create(
+            name="BSIT-1B", headcount=30, term=term
+        )
+        self.auth(self.reg_token)
+
+        rejected = self.client.post(
+            "/api/assignments/",
+            self._payload(
+                self.prof.id, subject_b.id, section_with_curr.id, [{"mode": "sync"}]
+            ),
+            format="json",
+        )
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIn("subject", rejected.data)
+
+        accepted = self.client.post(
+            "/api/assignments/",
+            self._payload(
+                self.prof.id, subject_a.id, section_with_curr.id, [{"mode": "sync"}]
+            ),
+            format="json",
+        )
+        self.assertEqual(accepted.status_code, 201)
+
+        fallback_accepted = self.client.post(
+            "/api/assignments/",
+            self._payload(
+                self.prof.id, subject_b.id, section_without_curr.id, [{"mode": "sync"}]
+            ),
+            format="json",
+        )
+        self.assertEqual(fallback_accepted.status_code, 201)
+
+    def test_dept_head_can_assign_servicing_faculty_to_own_section(self):
+        cs_dept = Department.objects.create(name="Department of Computer Studies")
+        math_dept = Department.objects.create(name="Math & Natural Sciences")
+        cs_head_user = User.objects.create_user(username="cs_head_gned", password="p")
+        cs_head_prof = Professors.objects.create(user=cs_head_user, department=cs_dept)
+        cs_dept.head = cs_head_user
+        cs_dept.save(update_fields=["head"])
+
+        math_user1 = User.objects.create_user(
+            username="math_prof1", password="p", first_name="Maria", last_name="Cruz"
+        )
+        math_prof1 = Professors.objects.create(user=math_user1, department=math_dept)
+        math_user2 = User.objects.create_user(
+            username="math_prof2", password="p", first_name="Jose", last_name="Reyes"
+        )
+        math_prof2 = Professors.objects.create(user=math_user2, department=math_dept)
+
+        gned_subj = Subject.objects.create(
+            code="GNED 03", title="Mathematics in the Modern World", units=3
+        )
+        cs_core = Subject.objects.create(
+            code="COSC 55", title="Discrete Structures", units=3
+        )
+        ProfessorSubject.objects.create(
+            professor=math_prof1, subject=gned_subj, is_preferred=True
+        )
+        ProfessorSubject.objects.create(professor=cs_head_prof, subject=cs_core)
+
+        term = AcademicTerm.objects.create(
+            year=2026,
+            semester=1,
+            start_date="2026-08-01",
+            end_date="2026-12-20",
+            is_active=True,
+        )
+        cs_section = Section.objects.create(
+            name="BSCS 1-A", headcount=35, program="BSCS", term=term
+        )
+        SectionSubject.objects.create(section=cs_section, subject=gned_subj, term=term)
+        SectionSubject.objects.create(section=cs_section, subject=cs_core, term=term)
+
+        hm_dept = Department.objects.create(name="Department of Hospitality Management")
+        hm_section = Section.objects.create(
+            name="BSHM 1-A", headcount=35, program="BSHM", term=term
+        )
+        hm_user = User.objects.create_user(username="hm_other", password="p")
+        hm_prof = Professors.objects.create(user=hm_user, department=hm_dept)
+
+        self.auth(Token.objects.create(user=cs_head_user))
+
+        # Candidate list for GNED 03 returns Math servicing faculty with flags.
+        cand_resp = self.client.get(
+            f"/api/profs/?department={cs_dept.id}&subject={gned_subj.id}&term={term.id}"
+        )
+        self.assertEqual(cand_resp.status_code, 200, cand_resp.data)
+        cand_rows = (
+            cand_resp.data["results"]
+            if isinstance(cand_resp.data, dict) and "results" in cand_resp.data
+            else cand_resp.data
+        )
+        by_id = {row["id"]: row for row in cand_rows}
+        self.assertIn(math_prof1.id, by_id)
+        self.assertIn(math_prof2.id, by_id)
+        self.assertTrue(by_id[math_prof1.id]["is_qualified_for_subject"])
+        self.assertTrue(by_id[math_prof1.id]["is_preferred_for_subject"])
+        self.assertTrue(by_id[math_prof1.id]["is_servicing_department"])
+        self.assertTrue(by_id[math_prof2.id]["is_servicing_department"])
+
+        # Department head can assign qualified or servicing-dept Math faculty to BSCS 1-A.
+        create_resp = self.client.post(
+            "/api/assignments/",
+            self._payload(math_prof1.id, gned_subj.id, cs_section.id, [{"mode": "sync", "duration_slots": 3}]),
+            format="json",
+        )
+        self.assertEqual(create_resp.status_code, 201, create_resp.data)
+        assign_id = create_resp.data["id"]
+
+        # Servicing assignment appears in the department head's /api/assignments/ list.
+        list_resp = self.client.get(f"/api/assignments/?term={term.id}")
+        self.assertEqual(list_resp.status_code, 200)
+        list_rows = (
+            list_resp.data["results"]
+            if isinstance(list_resp.data, dict) and "results" in list_resp.data
+            else list_resp.data
+        )
+        self.assertIn(assign_id, [row["id"] for row in list_rows])
+
+        # Department head can reassign to another Math servicing prof and toggle modality.
+        patch_resp = self.client.patch(
+            f"/api/assignments/{assign_id}/",
+            {"prof": math_prof2.id},
+            format="json",
+        )
+        self.assertEqual(patch_resp.status_code, 200, patch_resp.data)
+
+        mod_resp = self.client.patch(
+            f"/api/assignments/{assign_id}/modality/",
+            {"mode": "async"},
+            format="json",
+        )
+        self.assertEqual(mod_resp.status_code, 200, mod_resp.data)
+
+        # Unqualified foreign prof on core DCS subject & foreign section still blocked.
+        bad_core = self.client.post(
+            "/api/assignments/",
+            self._payload(hm_prof.id, cs_core.id, cs_section.id, [{"mode": "sync"}]),
+            format="json",
+        )
+        self.assertEqual(bad_core.status_code, 400)
+
+        bad_sec = self.client.post(
+            "/api/assignments/",
+            self._payload(math_prof1.id, gned_subj.id, hm_section.id, [{"mode": "sync"}]),
+            format="json",
+        )
+        self.assertEqual(bad_sec.status_code, 400)
+
+        del_resp = self.client.delete(f"/api/assignments/{assign_id}/")
+        self.assertEqual(del_resp.status_code, 204)
 
 
 class ProfessorMyAssignmentsTests(ApiTestCase):

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   BookOpen,
   Building2,
@@ -8,19 +9,60 @@ import {
 import { useParams } from 'react-router-dom';
 
 import { useCourseAssignments, useSchedules, useTerms } from '../../hooks/Schedule.hooks';
+import { useProfessorPreferences } from '../../hooks/Professor.hooks';
 import { useMe } from '../../hooks/useAuth';
-import DashboardCourseCard from './components/DashboardCourseCard';
+import { ClassDetailModal } from '../../components/calendar/ClassDetailModal';
+import type { PublicClass, Schedule } from '../../types/Types';
 import {
+  Alert,
   Badge,
   Card,
   CardSkeleton,
   EmptyState,
   LinkButton,
   PageHeader,
+  SegmentedControl,
   StatCard,
 } from '../../components/ui';
 
+type AgendaDayFilter = 'all' | '0' | '1' | '2' | '3' | '4' | '5';
+
+const AGENDA_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DAY_ORDER = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+function toPublicClass(schedule: Schedule): PublicClass {
+  const parts = schedule.subject_label.split(' - ');
+  return {
+    id: schedule.id,
+    day: schedule.day,
+    day_name: schedule.day_display,
+    start_time: schedule.start_time,
+    end_time: schedule.end_time ?? schedule.start_time,
+    duration_slots: schedule.duration_slots,
+    subject: {
+      code: parts[0] ?? schedule.subject_label,
+      title: parts.slice(1).join(' - '),
+      description: schedule.subject_description ?? '',
+    },
+    section: {
+      id: schedule.section_id,
+      name: schedule.section_name,
+      program: schedule.section_program ?? null,
+      year_level: null,
+    },
+    room: schedule.room_name
+      ? { id: schedule.room ?? 0, name: schedule.room_name, building: '' }
+      : null,
+    professor: {
+      id: schedule.prof_id,
+      name: (schedule.prof_name ?? '').replace(/^demo_/, '').trim() || 'Unassigned',
+      department: schedule.department_name ?? null,
+    },
+    mode: schedule.mode,
+    mode_display: schedule.mode_display,
+    department_name: schedule.department_name ?? null,
+  };
+}
 
 export default function TeacherDashboard() {
   const { name } = useParams<{ name: string }>();
@@ -37,11 +79,19 @@ export default function TeacherDashboard() {
     teacherId,
     enabled: !!teacherId,
   });
+  const { data: preferences } = useProfessorPreferences({
+    enabled: !!teacherId,
+  });
   const { data: terms } = useTerms();
   const activeTerm = (terms ?? []).find((term) => term.is_active);
+  const [selectedSchedule, setSelectedSchedule] = useState<Schedule | null>(null);
+  const [dayFilter, setDayFilter] = useState<AgendaDayFilter>('all');
 
   const resolvedAssignments = assignments ?? [];
   const resolvedSchedules = schedules ?? [];
+  const returnedPreferences = (preferences ?? []).filter(
+    (pref) => pref.status === 'rejected'
+  );
 
   const scheduledAssignmentIds = new Set(resolvedSchedules.map((s) => s.assignment));
   const scheduledCount = resolvedAssignments.filter((a) => scheduledAssignmentIds.has(a.id)).length;
@@ -58,6 +108,20 @@ export default function TeacherDashboard() {
     if (dayDiff !== 0) return dayDiff;
     return (a.start_time ?? '').localeCompare(b.start_time ?? '');
   });
+
+  const dayOptions = [
+    { value: 'all' as const, label: 'All', count: sortedSchedules.length },
+    ...AGENDA_DAYS.map((label, index) => ({
+      value: String(index) as Exclude<AgendaDayFilter, 'all'>,
+      label,
+      count: sortedSchedules.filter((s) => s.day === index).length,
+    })),
+  ];
+
+  const visibleSchedules =
+    dayFilter === 'all'
+      ? sortedSchedules
+      : sortedSchedules.filter((s) => String(s.day) === dayFilter);
 
   const loading = assignmentsLoading || schedulesLoading;
 
@@ -112,6 +176,47 @@ export default function TeacherDashboard() {
         </div>
       ) : (
         <>
+          {returnedPreferences.length > 0 ? (
+            <Alert
+              tone='warning'
+              title={`${returnedPreferences.length} preference${returnedPreferences.length === 1 ? '' : 's'} returned for revision`}
+              action={
+                <LinkButton
+                  to={`/teacher/${teacher}/preferences`}
+                  variant='secondary'
+                  size='sm'
+                >
+                  Review &amp; resubmit
+                </LinkButton>
+              }
+            >
+              {returnedPreferences[0]?.review_notes?.trim()
+                ? `Feedback: "${returnedPreferences[0].review_notes.trim()}"`
+                : 'Your department chair returned one or more preferences with feedback.'}
+            </Alert>
+          ) : resolvedSchedules.length > 0 ? (
+            <Alert
+              tone='success'
+              title={
+                activeTerm
+                  ? `${activeTerm.name} schedule published`
+                  : 'Active term schedule published'
+              }
+              action={
+                <LinkButton
+                  to={`/teacher/${teacher}/schedules`}
+                  variant='secondary'
+                  size='sm'
+                >
+                  Open My Schedules
+                </LinkButton>
+              }
+            >
+              You have {resolvedSchedules.length} confirmed class meeting
+              {resolvedSchedules.length === 1 ? '' : 's'} on your timetable.
+            </Alert>
+          ) : null}
+
           <div className='grid grid-cols-1 gap-4 sm:grid-cols-3'>
             <StatCard
               icon={BookOpen}
@@ -177,13 +282,22 @@ export default function TeacherDashboard() {
                   Chronological view of your scheduled classes this term
                 </p>
               </div>
-              <LinkButton
-                to={`/teacher/${teacher}/assignments`}
-                variant='secondary'
-                size='sm'
-              >
-                View all assignments
-              </LinkButton>
+              <div className='flex flex-wrap items-center gap-2'>
+                <LinkButton
+                  to={`/teacher/${teacher}/assignments`}
+                  variant='secondary'
+                  size='sm'
+                >
+                  View all assignments
+                </LinkButton>
+                <LinkButton
+                  to={`/teacher/${teacher}/schedules`}
+                  variant='secondary'
+                  size='sm'
+                >
+                  Open My Schedules
+                </LinkButton>
+              </div>
             </div>
 
             {sortedSchedules.length === 0 ? (
@@ -202,47 +316,67 @@ export default function TeacherDashboard() {
               />
             ) : (
               <>
-                <Card className='overflow-hidden border-border'>
-                  <div className='divide-y divide-border-light'>
-                    {sortedSchedules.map((schedule) => (
-                      <div
-                        key={schedule.id}
-                        className='flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between hover:bg-surface-tertiary transition-colors'
-                      >
-                        <div className='flex items-center gap-3 min-w-0'>
-                          <span className='w-12 shrink-0 rounded-md bg-apple-green-50 px-2 py-1 text-center text-xs font-semibold text-apple-green-800'>
-                            {schedule.day_display}
-                          </span>
-                          <div className='min-w-0'>
-                            <p className='truncate text-sm font-semibold text-text-primary'>
-                              {schedule.subject_label ?? 'Course'}
-                            </p>
-                            <p className='text-xs text-text-secondary tabular-nums'>
-                              {schedule.start_time} – {schedule.end_time}
-                              {schedule.section_name ? ` · Sec. ${schedule.section_name}` : ''}
-                            </p>
-                          </div>
-                        </div>
-                        <div className='flex items-center gap-2 shrink-0 sm:pl-4'>
-                          {schedule.room_name && (
-                            <span className='rounded-md border border-border bg-surface-secondary px-2.5 py-0.5 font-mono text-xs text-text-secondary'>
-                              {schedule.room_name}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </Card>
+                <SegmentedControl
+                  label='Filter agenda by day'
+                  options={dayOptions}
+                  value={dayFilter}
+                  onChange={setDayFilter}
+                  className='w-full sm:w-fit'
+                />
 
-                <div className='grid grid-cols-1 gap-4 pt-2 md:grid-cols-2 lg:grid-cols-3'>
-                  {sortedSchedules.map((schedule) => (
-                    <DashboardCourseCard key={schedule.id} schedule={schedule} />
-                  ))}
-                </div>
+                <Card className='overflow-hidden border-border'>
+                  {visibleSchedules.length === 0 ? (
+                    <p className='px-4 py-6 text-center text-body-sm text-text-secondary'>
+                      No classes scheduled for this day.
+                    </p>
+                  ) : (
+                    <div className='divide-y divide-border-light'>
+                      {visibleSchedules.map((schedule) => (
+                        <button
+                          key={schedule.id}
+                          type='button'
+                          onClick={() => setSelectedSchedule(schedule)}
+                          className='flex w-full cursor-pointer flex-col gap-2 px-4 py-3.5 text-left transition-colors hover:bg-surface-tertiary sm:flex-row sm:items-center sm:justify-between'
+                        >
+                          <div className='flex min-w-0 items-center gap-3'>
+                            <span className='inline-flex min-w-[6.25rem] shrink-0 items-center justify-center rounded-md bg-apple-green-50 px-2.5 py-1 text-xs font-semibold text-apple-green-800'>
+                              {schedule.day_display}
+                            </span>
+                            <div className='min-w-0'>
+                              <p className='truncate text-sm font-semibold text-text-primary'>
+                                {schedule.subject_label ?? 'Course'}
+                              </p>
+                              {schedule.subject_description?.trim() && (
+                                <p className='mt-0.5 line-clamp-1 text-xs text-text-tertiary'>
+                                  {schedule.subject_description.trim()}
+                                </p>
+                              )}
+                              <p className='text-xs text-text-secondary tabular-nums'>
+                                {schedule.start_time} – {schedule.end_time}
+                                {schedule.section_name ? ` · Sec. ${schedule.section_name}` : ''}
+                              </p>
+                            </div>
+                          </div>
+                          <div className='flex shrink-0 items-center gap-2 sm:pl-4'>
+                            {schedule.room_name && (
+                              <span className='rounded-md border border-border bg-surface-secondary px-2.5 py-0.5 font-mono text-xs text-text-secondary'>
+                                {schedule.room_name}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </Card>
               </>
             )}
           </section>
+
+          <ClassDetailModal
+            cls={selectedSchedule ? toPublicClass(selectedSchedule) : null}
+            onClose={() => setSelectedSchedule(null)}
+          />
         </>
       )}
     </section>

@@ -1,7 +1,9 @@
+from datetime import date
+
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
-from timetable.models import AcademicTerm
+from timetable.models import AcademicTerm, Assignment, ScheduledClass
 
 from .models import (
     Department,
@@ -17,6 +19,7 @@ User = get_user_model()
 
 class SubjectSerializer(serializers.ModelSerializer):
     is_active = serializers.BooleanField(required=False)
+    has_lab = serializers.BooleanField(required=False, write_only=True)
     semester_display = serializers.CharField(
         source="get_semester_display", read_only=True
     )
@@ -41,6 +44,7 @@ class SubjectSerializer(serializers.ModelSerializer):
             "units",
             "lec_hours",
             "lab_hours",
+            "has_lab",
             "semester",
             "semester_display",
             "is_active",
@@ -88,6 +92,46 @@ class SubjectSerializer(serializers.ModelSerializer):
                         )
                     }
                 )
+        has_lab = attrs.pop("has_lab", None)
+        if has_lab is True:
+            lab_hours = attrs.get(
+                "lab_hours", getattr(self.instance, "lab_hours", 0)
+            )
+            if lab_hours is None or lab_hours < 1:
+                raise serializers.ValidationError(
+                    {
+                        "lab_hours": (
+                            "Lab hours must be at least 1 when the subject has "
+                            "a laboratory component."
+                        )
+                    }
+                )
+        elif has_lab is False:
+            attrs["lab_hours"] = 0
+
+        if (
+            self.instance is not None
+            and attrs.get("is_active") is False
+            and self.instance.is_active
+        ):
+            active_term = AcademicTerm.objects.filter(is_active=True).first()
+            if active_term and (
+                Assignment.objects.filter(
+                    subject=self.instance, term=active_term
+                ).exists()
+                or ScheduledClass.objects.filter(
+                    assignment__subject=self.instance, term=active_term
+                ).exists()
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "is_active": (
+                            "This subject has active teaching loads or scheduled "
+                            "classes in the current term and cannot be marked "
+                            "inactive."
+                        )
+                    }
+                )
         return attrs
 
 
@@ -129,6 +173,42 @@ class SectionSerializer(serializers.ModelSerializer):
                 "Headcount must be at least 1 student."
             )
         return value
+
+    def validate_program(self, value):
+        return (value or "").strip()
+
+    def validate_year_level(self, value):
+        if value is not None and value < 1:
+            raise serializers.ValidationError(
+                "Year level must be at least 1."
+            )
+        return value
+
+    def validate(self, attrs):
+        if (
+            self.instance is not None
+            and attrs.get("is_active") is False
+            and self.instance.is_active
+        ):
+            active_term = AcademicTerm.objects.filter(is_active=True).first()
+            if active_term and (
+                Assignment.objects.filter(
+                    section=self.instance, term=active_term
+                ).exists()
+                or ScheduledClass.objects.filter(
+                    assignment__section=self.instance, term=active_term
+                ).exists()
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "is_active": (
+                            "This section has active teaching loads or scheduled "
+                            "classes in the current term and cannot be marked "
+                            "inactive."
+                        )
+                    }
+                )
+        return attrs
 
 
 class AcademicTermSerializer(serializers.ModelSerializer):
@@ -173,12 +253,6 @@ class AcademicTermSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"semester": "A term for that year and semester already exists."}
                 )
-        start = attrs.get("start_date", getattr(self.instance, "start_date", None))
-        end = attrs.get("end_date", getattr(self.instance, "end_date", None))
-        if start and end and start > end:
-            raise serializers.ValidationError(
-                {"end_date": "End date must be on or after start date."}
-            )
         if self.instance is not None:
             identity_changed = any(
                 field in attrs
@@ -192,6 +266,45 @@ class AcademicTermSerializer(serializers.ModelSerializer):
                     "Year and semester cannot change once a schedule for "
                     "this term has been published."
                 )
+        start = attrs.get("start_date", getattr(self.instance, "start_date", None))
+        end = attrs.get("end_date", getattr(self.instance, "end_date", None))
+        if year is not None:
+            min_date = date(year, 1, 1)
+            max_date = date(year + 1, 12, 31)
+            errors = {}
+            if start and (start < min_date or start > max_date):
+                errors["start_date"] = (
+                    f"Start date must fall within AY {year}–{year + 1} "
+                    f"({min_date.isoformat()} to {max_date.isoformat()})."
+                )
+            if end and (end < min_date or end > max_date):
+                errors["end_date"] = (
+                    f"End date must fall within AY {year}–{year + 1} "
+                    f"({min_date.isoformat()} to {max_date.isoformat()})."
+                )
+            if errors:
+                raise serializers.ValidationError(errors)
+        if start and end and end <= start:
+            raise serializers.ValidationError(
+                {"end_date": "End date must be after start date."}
+            )
+        if (
+            self.instance is not None
+            and self.instance.is_active
+            and isinstance(self.initial_data, dict)
+            and self.initial_data.get("is_active") is False
+            and not AcademicTerm.objects.filter(is_active=True)
+            .exclude(pk=self.instance.pk)
+            .exists()
+        ):
+            raise serializers.ValidationError(
+                {
+                    "is_active": (
+                        "Cannot deactivate the only active academic term. "
+                        "Activate another term first."
+                    )
+                }
+            )
         return attrs
 
 
@@ -300,6 +413,26 @@ class RoomSerializer(serializers.ModelSerializer):
                 "Room capacity must be at least 1 seat."
             )
         return value
+
+    def validate(self, attrs):
+        if (
+            self.instance is not None
+            and attrs.get("is_active") is False
+            and self.instance.is_active
+        ):
+            active_term = AcademicTerm.objects.filter(is_active=True).first()
+            if active_term and ScheduledClass.objects.filter(
+                room=self.instance, term=active_term
+            ).exists():
+                raise serializers.ValidationError(
+                    {
+                        "is_active": (
+                            "This room has scheduled classes in the active term "
+                            "and cannot be marked Unavailable."
+                        )
+                    }
+                )
+        return attrs
 
 
 class ProfessorSubjectSerializer(serializers.ModelSerializer):

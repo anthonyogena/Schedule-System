@@ -541,17 +541,17 @@ export default function RegistrarScheduleManagementPage() {
         setRollbackTarget(null);
         setRollbackFeedback({
           type: 'success',
-          message: `Rolled back ${name}. Created records were deleted and updated records restored.`,
+          message: `Reverted ${name}. Created records were deleted and updated records restored.`,
         });
         toast.addToast({
           type: 'success',
-          title: 'Import rolled back',
+          title: 'Import reverted',
           description: `${name} has been reverted.`,
         });
       },
       onError: (error: Error) => {
         const message =
-          error.message || 'Unable to roll back this import batch.';
+          error.message || 'Unable to revert this import batch.';
         setRollbackTarget(null);
         setRollbackFeedback({
           type: 'error',
@@ -559,7 +559,7 @@ export default function RegistrarScheduleManagementPage() {
         });
         toast.addToast({
           type: 'error',
-          title: 'Rollback blocked',
+          title: 'Revert blocked',
           description: message,
         });
       },
@@ -1420,12 +1420,12 @@ export default function RegistrarScheduleManagementPage() {
               tone={rollbackFeedback.type === 'success' ? 'success' : 'danger'}
               title={
                 rollbackFeedback.type === 'success'
-                  ? 'Rollback complete'
-                  : 'Rollback blocked'
+                  ? 'Import reverted'
+                  : 'Revert blocked'
               }
               action={
                 <IconButton
-                  label='Dismiss rollback message'
+                  label='Dismiss revert message'
                   size='sm'
                   onClick={() => setRollbackFeedback(null)}
                 >
@@ -1454,7 +1454,7 @@ export default function RegistrarScheduleManagementPage() {
               className='py-8'
               icon={History}
               title='No import yet this session'
-              description='Commit a spreadsheet to see it here with rollback controls.'
+              description='Commit a spreadsheet to see it here with revert controls.'
             />
           ) : (
             <>
@@ -1496,7 +1496,7 @@ export default function RegistrarScheduleManagementPage() {
                             tone={isRolledBack ? 'neutral' : 'success'}
                             size='sm'
                           >
-                            {isRolledBack ? 'Rolled back' : 'Committed'}
+                            {isRolledBack ? 'Reverted' : 'Committed'}
                           </Badge>
                         </TD>
                         <TD className='text-caption text-text-secondary'>
@@ -1513,7 +1513,7 @@ export default function RegistrarScheduleManagementPage() {
                               setRollbackTarget(batch);
                             }}
                           >
-                            Rollback
+                            Revert
                           </Button>
                         </TD>
                       </TR>
@@ -1549,7 +1549,7 @@ export default function RegistrarScheduleManagementPage() {
                         tone={isRolledBack ? 'neutral' : 'success'}
                         size='sm'
                       >
-                        {isRolledBack ? 'Rolled back' : 'Committed'}
+                        {isRolledBack ? 'Reverted' : 'Committed'}
                       </Badge>
                     </div>
                     <p className='mt-2 text-caption text-text-secondary'>
@@ -1569,7 +1569,7 @@ export default function RegistrarScheduleManagementPage() {
                         setRollbackTarget(batch);
                       }}
                     >
-                      Rollback
+                      Revert
                     </Button>
                   </div>
                 );
@@ -1586,9 +1586,9 @@ export default function RegistrarScheduleManagementPage() {
           if (!rollbackBatch.isPending) setRollbackTarget(null);
         }}
         onConfirm={handleConfirmRollback}
-        title='Roll back import batch'
-        description={`Roll back ${rollbackTarget?.filename || `Batch #${rollbackTarget?.id ?? ''}`}? Created records will be deleted and updated records restored. Imports referenced by an active ScheduleRun cannot be rolled back.`}
-        confirmLabel='Roll back'
+        title='Revert import'
+        description={`Revert ${rollbackTarget?.filename || `Batch #${rollbackTarget?.id ?? ''}`}? Created records will be deleted and updated records restored. Imports referenced by an active ScheduleRun cannot be reverted.`}
+        confirmLabel='Revert import'
         tone='danger'
         loading={rollbackBatch.isPending}
       />

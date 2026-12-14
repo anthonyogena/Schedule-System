@@ -1,6 +1,8 @@
+from datetime import time
+
 from rest_framework import serializers
 
-from catalog.models import Department
+from catalog.models import Department, SectionSubject
 
 from .models import (
     AcademicTerm,
@@ -18,6 +20,7 @@ from .models import (
 from .services.auto_assign import programs_for_department
 
 from django.db import transaction
+from django.db.models import Q
 
 
 class MeetingSlotSerializer(serializers.ModelSerializer):
@@ -106,6 +109,46 @@ class AssignmentSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"meetings": "An assignment must have at least one meeting."}
                 )
+
+        section = attrs.get("section", getattr(self.instance, "section", None))
+        subject = attrs.get("subject", getattr(self.instance, "subject", None))
+        if section is not None and subject is not None:
+            term = None
+            raw_term = (
+                self.initial_data.get("term")
+                if isinstance(self.initial_data, dict)
+                else None
+            )
+            if raw_term not in (None, ""):
+                try:
+                    term = AcademicTerm.objects.filter(pk=int(raw_term)).first()
+                except (TypeError, ValueError):
+                    term = None
+            if term is None:
+                term = (
+                    getattr(self.instance, "term", None)
+                    or section.term
+                    or AcademicTerm.objects.filter(is_active=True).first()
+                )
+            curriculum_qs = SectionSubject.objects.filter(
+                section=section, is_active=True
+            )
+            if term is not None:
+                curriculum_qs = curriculum_qs.filter(
+                    Q(term=term) | Q(term__isnull=True)
+                )
+            if curriculum_qs.exists() and not curriculum_qs.filter(
+                subject=subject
+            ).exists():
+                raise serializers.ValidationError(
+                    {
+                        "subject": (
+                            f"{subject.code} is not in {section.name}'s curriculum"
+                            + (f" for {term}" if term else "")
+                            + "."
+                        )
+                    }
+                )
         return attrs
 
     def create(self, validated_data):
@@ -147,19 +190,56 @@ class AvailabilityWindowSerializer(serializers.ModelSerializer):
         extra_kwargs = {"prof": {"required": False}}
 
     def validate(self, attrs):
-        prof = attrs.get("prof", getattr(self.instance, "prof", None))
-        if prof is None:
-            user = getattr(self.context.get("request"), "user", None)
-            if user is None or not hasattr(user, "prof"):
-                raise serializers.ValidationError(
-                    {"prof": "This field is required."}
-                )
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user is not None and not getattr(user, "is_staff", False) and hasattr(user, "prof"):
+            prof = user.prof
+        else:
+            prof = attrs.get("prof", getattr(self.instance, "prof", None))
+            if prof is None:
+                if user is None or not hasattr(user, "prof"):
+                    raise serializers.ValidationError(
+                        {"prof": "This field is required."}
+                    )
+                prof = user.prof
+
+        day = attrs.get("day", getattr(self.instance, "day", None))
         start = attrs.get("start_time", getattr(self.instance, "start_time", None))
         end = attrs.get("end_time", getattr(self.instance, "end_time", None))
-        if start is not None and end is not None and start >= end:
-            raise serializers.ValidationError(
-                {"end_time": "End time must be later than start time."}
+        if start is not None and end is not None:
+            if start < time(7, 0):
+                raise serializers.ValidationError(
+                    {"start_time": "Start time must be at or after 07:00 (7:00 AM)."}
+                )
+            if end > time(20, 0):
+                raise serializers.ValidationError(
+                    {"end_time": "End time must be at or before 20:00 (8:00 PM)."}
+                )
+            if start >= end:
+                raise serializers.ValidationError(
+                    {"end_time": "End time must be later than start time."}
+                )
+            duration_seconds = (
+                (end.hour * 3600 + end.minute * 60 + end.second)
+                - (start.hour * 3600 + start.minute * 60 + start.second)
             )
+            if duration_seconds < 30 * 60:
+                raise serializers.ValidationError(
+                    {"end_time": "Availability window must be at least 30 minutes."}
+                )
+            if prof is not None and day is not None:
+                overlapping = AvailabilityWindow.objects.filter(
+                    prof=prof,
+                    day=day,
+                    start_time__lt=end,
+                    end_time__gt=start,
+                )
+                if self.instance is not None:
+                    overlapping = overlapping.exclude(pk=self.instance.pk)
+                if overlapping.exists():
+                    raise serializers.ValidationError(
+                        "This time window overlaps an existing availability window on the same day."
+                    )
         return attrs
 
 

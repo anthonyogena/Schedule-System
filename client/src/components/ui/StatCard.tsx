@@ -8,6 +8,7 @@ type StatCardProps = {
   hint?: string;
   icon?: LucideIcon;
   className?: string;
+  valueClassName?: string;
 };
 
 export function StatCard({
@@ -16,6 +17,7 @@ export function StatCard({
   hint,
   icon: Icon,
   className,
+  valueClassName,
 }: StatCardProps) {
   return (
     <div
@@ -33,7 +35,13 @@ export function StatCard({
         <p className='truncate text-body-sm font-medium text-text-secondary'>
           {label}
         </p>
-        <p className='mt-0.5 text-numeric text-text-primary tabular-nums max-sm:text-h3'>
+        <p
+          title={typeof value === 'string' ? value : undefined}
+          className={cn(
+            'mt-0.5 text-numeric text-text-primary tabular-nums max-sm:text-h3',
+            valueClassName
+          )}
+        >
           {value}
         </p>
         {hint && (

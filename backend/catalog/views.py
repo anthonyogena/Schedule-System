@@ -57,6 +57,19 @@ def _include_inactive(request):
     }
 
 
+def _should_filter_active(request, action):
+    """Filter to active rows on list unless registrar asks for include_inactive.
+
+    On detail actions, allow staff/registrar access to inactive records so edits
+    and reactivations do not 404.
+    """
+    if action == "list":
+        return not _include_inactive(request)
+    return not (
+        request.user and request.user.is_authenticated and request.user.is_staff
+    )
+
+
 @extend_schema_view(
     list=extend_schema(tags=["catalog"]),
     retrieve=extend_schema(tags=["catalog"]),
@@ -72,7 +85,7 @@ class SubjectViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = Subject.objects.prefetch_related("prerequisites").all()
-        if not _include_inactive(self.request):
+        if _should_filter_active(self.request, self.action):
             qs = qs.filter(is_active=True)
         # Subject has no department FK; "department" scopes to subjects that at
         # least one professor of that department is qualified to teach.
@@ -89,7 +102,7 @@ class SubjectViewSet(viewsets.ModelViewSet):
                 # selectable subjects for its first assignment.
                 if not qs.exists():
                     qs = super().get_queryset()
-                    if not _include_inactive(self.request):
+                    if _should_filter_active(self.request, self.action):
                         qs = qs.filter(is_active=True)
         return qs
 
@@ -115,7 +128,7 @@ class SectionViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = Section.objects.all()
-        if not _include_inactive(self.request):
+        if _should_filter_active(self.request, self.action):
             qs = qs.filter(is_active=True)
         term = self.request.query_params.get("term")
         if term:
@@ -148,7 +161,7 @@ class RoomViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = Room.objects.select_related("department").all()
-        if not _include_inactive(self.request):
+        if _should_filter_active(self.request, self.action):
             qs = qs.filter(is_active=True)
         return qs
 
@@ -279,6 +292,36 @@ class DepartmentViewSet(viewsets.ModelViewSet):
         )
         if request.method == "PATCH":
             changed = []
+            if "professor_id" in request.data or "professor" in request.data:
+                raw_prof = request.data.get("professor_id", request.data.get("professor"))
+                try:
+                    new_prof = Professors.objects.get(pk=raw_prof, department=department)
+                except (Professors.DoesNotExist, TypeError, ValueError):
+                    raise ValidationError(
+                        {"professor_id": "Select a valid professor from this department."}
+                    )
+                if new_prof.id != assignment.professor_id:
+                    assignment.professor = new_prof
+                    changed.append("professor")
+
+            if "subject_id" in request.data or "subject" in request.data:
+                raw_subj = request.data.get("subject_id", request.data.get("subject"))
+                try:
+                    new_subj = Subject.objects.get(pk=raw_subj)
+                except (Subject.DoesNotExist, TypeError, ValueError):
+                    raise ValidationError({"subject_id": "Select a valid subject."})
+                if new_subj.id != assignment.subject_id:
+                    assignment.subject = new_subj
+                    changed.append("subject")
+
+            if ("professor" in changed or "subject" in changed) and ProfessorSubject.objects.filter(
+                professor=assignment.professor,
+                subject=assignment.subject,
+            ).exclude(pk=assignment.pk).exists():
+                raise ValidationError(
+                    {"detail": "This professor is already qualified for that subject."}
+                )
+
             if "is_preferred" in request.data:
                 assignment.is_preferred = bool(request.data["is_preferred"])
                 changed.append("is_preferred")
@@ -314,7 +357,7 @@ class SectionSubjectViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = SectionSubject.objects.select_related("section", "subject").all()
-        if not _include_inactive(self.request):
+        if _should_filter_active(self.request, self.action):
             qs = qs.filter(is_active=True)
         section = self.request.query_params.get("section")
         term = self.request.query_params.get("term")

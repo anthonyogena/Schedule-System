@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import {
   Activity,
+  ArrowUpRight,
   BookOpen,
   CalendarDays,
   CheckCircle,
-  ChevronRight,
   Clock,
   Download,
   Users,
@@ -20,7 +20,7 @@ import {
   useAllSchedules,
 } from '../../hooks/Registrar.hooks';
 import { useExportSchedule } from '../../hooks/GenerateManagement.hooks';
-import { useTerms } from '../../hooks/Schedule.hooks';
+import { useDepartmentLoadSubmissions, useTerms } from '../../hooks/Schedule.hooks';
 import { usePublishedPreferences, useGenerateFromPublished } from '../../hooks/Professor.hooks';
 import type {
   CourseAssignmentDetail,
@@ -39,7 +39,15 @@ import {
   LoadingState,
   Modal,
   PageHeader,
+  Select,
   StatCard,
+  Table,
+  TableContainer,
+  TBody,
+  TD,
+  TH,
+  THead,
+  TR,
 } from '../../components/ui';
 
 function initialsOf(name: string) {
@@ -76,6 +84,11 @@ export default function RegistrarDashboardPage() {
   const { data: terms } = useTerms();
   const activeTerm = (terms ?? []).find((term) => term.is_active);
   const termLabel = activeTerm?.name ?? 'No active term';
+  const { data: loadSubmissions } = useDepartmentLoadSubmissions(activeTerm?.id ?? null);
+  const totalDeptSubmissions = (loadSubmissions ?? []).length;
+  const submittedDeptCount = (loadSubmissions ?? []).filter(
+    (row) => row.status === 'submitted' || row.status === 'locked'
+  ).length;
 
   const exportScheduleMutation = useExportSchedule();
   const [exportPanelOpen, setExportPanelOpen] = useState(false);
@@ -92,6 +105,8 @@ export default function RegistrarDashboardPage() {
   const [lastGenerateResult, setLastGenerateResult] = useState<GenerateFromPublishedResponse | null>(null);
   const [teacherSearch, setTeacherSearch] = useState('');
   const [teacherFilter, setTeacherFilter] = useState<'all' | 'pending' | 'scheduled'>('all');
+  const [departmentFilter, setDepartmentFilter] = useState('');
+  const [selectedTeacher, setSelectedTeacher] = useState<TeacherListItem | null>(null);
 
   const loading = teachersLoading || assignmentsLoading || schedulesLoading;
   const error = teachersError || assignmentsError || schedulesError;
@@ -99,6 +114,19 @@ export default function RegistrarDashboardPage() {
   const teachersList: TeacherListItem[] = teachers ?? [];
   const allAssignments: CourseAssignmentDetail[] = assignments ?? [];
   const allSchedules: Schedule[] = schedules ?? [];
+  const selectedTeacherAssignments = selectedTeacher
+    ? allAssignments.filter(
+        (assignment: CourseAssignmentDetail) =>
+          assignment.prof === selectedTeacher.id
+      )
+    : [];
+  const departmentOptions = Array.from(
+    new Set(
+      teachersList
+        .map((teacher) => teacher.department_name)
+        .filter((name): name is string => Boolean(name))
+    )
+  ).sort((a, b) => a.localeCompare(b));
 
   const scheduledAssignmentIds = new Set(
     allSchedules.map((schedule: Schedule) => schedule.assignment)
@@ -230,6 +258,28 @@ export default function RegistrarDashboardPage() {
         </>
       ) : (
         <>
+          {totalDeptSubmissions > 0 && (
+            <Alert
+              tone={submittedDeptCount === totalDeptSubmissions ? 'success' : 'info'}
+              title={`Department teaching loads: ${submittedDeptCount} of ${totalDeptSubmissions} submitted`}
+              action={
+                <LinkButton
+                  to='/registrar/schedule-management'
+                  variant='secondary'
+                  size='sm'
+                >
+                  Schedule Management
+                </LinkButton>
+              }
+            >
+              {submittedDeptCount === totalDeptSubmissions
+                ? `All departments have submitted teaching loads for ${termLabel}.`
+                : `${totalDeptSubmissions - submittedDeptCount} department${
+                    totalDeptSubmissions - submittedDeptCount === 1 ? '' : 's'
+                  } still preparing draft loads for ${termLabel}.`}
+            </Alert>
+          )}
+
           <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4'>
             <StatCard
               icon={Users}
@@ -363,6 +413,21 @@ export default function RegistrarDashboardPage() {
                     className='h-9 w-full rounded-lg border border-border bg-surface pl-8 pr-3 text-sm text-text-primary placeholder:text-text-tertiary focus:border-apple-green-600 focus:outline-none'
                   />
                 </div>
+                <div className='w-full sm:w-48'>
+                  <Select
+                    aria-label='Filter by department'
+                    value={departmentFilter}
+                    onValueChange={setDepartmentFilter}
+                    className='h-9 rounded-lg border-border text-sm'
+                  >
+                    <option value=''>All departments</option>
+                    {departmentOptions.map((dept) => (
+                      <option key={dept} value={dept}>
+                        {dept}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
                 <div className='inline-flex rounded-lg border border-border bg-surface-secondary p-0.5 text-xs font-medium'>
                   {(['all', 'pending', 'scheduled'] as const).map((filterKey) => (
                     <button
@@ -389,6 +454,9 @@ export default function RegistrarDashboardPage() {
                   teacher.full_name.toLowerCase().includes(teacherSearch.toLowerCase()) ||
                   (teacher.department_name ?? '').toLowerCase().includes(teacherSearch.toLowerCase());
                 if (!matchesSearch) return false;
+                if (departmentFilter && teacher.department_name !== departmentFilter) {
+                  return false;
+                }
                 if (teacherFilter === 'all') return true;
                 const tAssignments = allAssignments.filter((a: CourseAssignmentDetail) => a.prof === teacher.id);
                 const tUnscheduled = tAssignments.filter(
@@ -405,140 +473,100 @@ export default function RegistrarDashboardPage() {
                     description={
                       teachersList.length === 0
                         ? 'Teachers will appear here once they are added to the system.'
-                        : 'Try clearing your search or switching the status filter.'
+                        : 'Try clearing your search or filters.'
                     }
                   />
                 );
               }
 
               return (
-                <div className='grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3'>
-                  {filteredTeachers.map((teacher: TeacherListItem) => {
-                  const teacherAssignments = allAssignments.filter(
-                    (assignment: CourseAssignmentDetail) =>
-                      assignment.prof === teacher.id
-                  );
-                  const teacherUnscheduled = teacherAssignments.filter(
-                    (assignment: CourseAssignmentDetail) =>
-                      !allSchedules.some(
-                        (schedule: Schedule) =>
-                          schedule.assignment === assignment.id
-                      )
-                  ).length;
-                  const visibleAssignments = teacherAssignments.slice(0, 4);
-                  const remaining = teacherAssignments.length - visibleAssignments.length;
+                <TableContainer className='max-h-[26rem] overflow-y-auto'>
+                  <Table>
+                    <THead>
+                      <TR className='hover:bg-transparent'>
+                        <TH className='sticky top-0 z-10 bg-surface-tertiary'>Professor</TH>
+                        <TH className='sticky top-0 z-10 bg-surface-tertiary'>Department</TH>
+                        <TH className='sticky top-0 z-10 bg-surface-tertiary'>Loads</TH>
+                        <TH className='sticky top-0 z-10 bg-surface-tertiary'>Status</TH>
+                        <TH className='sticky top-0 z-10 bg-surface-tertiary text-right'>
+                          Actions
+                        </TH>
+                      </TR>
+                    </THead>
+                    <TBody>
+                      {filteredTeachers.map((teacher: TeacherListItem) => {
+                        const teacherAssignments = allAssignments.filter(
+                          (assignment: CourseAssignmentDetail) =>
+                            assignment.prof === teacher.id
+                        );
+                        const teacherUnscheduled = teacherAssignments.filter(
+                          (assignment: CourseAssignmentDetail) =>
+                            !allSchedules.some(
+                              (schedule: Schedule) =>
+                                schedule.assignment === assignment.id
+                            )
+                        ).length;
 
-                  return (
-                    <Card key={teacher.id} className='flex min-w-0 flex-col'>
-                      <Link
-                        to={`/registrar/teachers/${teacher.id}`}
-                        className='flex items-center justify-between gap-3 border-b border-border px-4 py-3.5 transition-colors hover:bg-surface-secondary'
-                      >
-                        <div className='flex min-w-0 items-center gap-3'>
-                          <span className='grid h-10 w-10 shrink-0 place-items-center rounded-full bg-apple-green-50 text-body-sm font-semibold text-apple-green-700'>
-                            {initialsOf(teacher.full_name)}
-                          </span>
-                          <div className='min-w-0'>
-                            <p className='truncate text-body font-semibold text-text-primary'>
-                              {teacher.full_name}
-                            </p>
-                            <p className='truncate text-caption text-text-tertiary'>
+                        return (
+                          <TR key={teacher.id}>
+                            <TD>
+                              <div className='flex min-w-0 items-center gap-3'>
+                                <span className='grid h-8 w-8 shrink-0 place-items-center rounded-full bg-apple-green-50 text-caption font-semibold text-apple-green-700'>
+                                  {initialsOf(teacher.full_name)}
+                                </span>
+                                <Link
+                                  to={`/registrar/teachers/${teacher.id}`}
+                                  className='truncate font-medium text-text-primary hover:text-apple-green-700 hover:underline'
+                                >
+                                  {teacher.full_name}
+                                </Link>
+                              </div>
+                            </TD>
+                            <TD className='text-body-sm text-text-secondary'>
+                              {teacher.department_name || '—'}
+                            </TD>
+                            <TD className='whitespace-nowrap text-body-sm tabular-nums text-text-secondary'>
                               {teacherAssignments.length}{' '}
                               {teacherAssignments.length === 1
                                 ? 'assignment'
                                 : 'assignments'}
-                              {teacher.department_name
-                                ? ` · ${teacher.department_name}`
-                                : ''}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className='flex shrink-0 items-center gap-2'>
-                          {teacherUnscheduled > 0 ? (
-                            <Badge tone='warning'>
-                              {teacherUnscheduled} pending
-                            </Badge>
-                          ) : (
-                            <Badge tone='success'>All scheduled</Badge>
-                          )}
-                          <ChevronRight
-                            size={17}
-                            className='text-text-tertiary'
-                            aria-hidden='true'
-                          />
-                        </div>
-                      </Link>
-
-                      {visibleAssignments.length === 0 ? (
-                        <p className='px-4 py-6 text-center text-body-sm text-text-tertiary'>
-                          No assignments this term.
-                        </p>
-                      ) : (
-                        <ul className='divide-y divide-border-light'>
-                          {visibleAssignments.map(
-                            (assignment: CourseAssignmentDetail) => {
-                              const schedule = allSchedules.find(
-                                (item: Schedule) =>
-                                  item.assignment === assignment.id
-                              );
-
-                              return (
-                                <li
-                                  key={assignment.id}
-                                  className='flex min-w-0 flex-col gap-1 px-4 py-3'
+                            </TD>
+                            <TD className='whitespace-nowrap'>
+                              {teacherUnscheduled > 0 ? (
+                                <Badge tone='warning'>
+                                  {teacherUnscheduled} pending
+                                </Badge>
+                              ) : (
+                                <Badge tone='success'>All scheduled</Badge>
+                              )}
+                            </TD>
+                            <TD className='text-right'>
+                              <div className='flex items-center justify-end gap-1.5'>
+                                <button
+                                  type='button'
+                                  disabled={teacherAssignments.length === 0}
+                                  onClick={() => setSelectedTeacher(teacher)}
+                                  title='View teaching loads'
+                                  className='inline-flex h-8 items-center whitespace-nowrap rounded-md border border-border bg-surface-secondary px-2.5 text-xs font-medium text-text-secondary transition-colors hover:bg-apple-green-50 hover:text-apple-green-700 disabled:cursor-not-allowed disabled:opacity-45'
                                 >
-                                  <div className='flex min-w-0 items-baseline justify-between gap-2'>
-                                    <span className='min-w-0 truncate text-body-sm font-medium text-text-primary'>
-                                      {assignment.subject_label}
-                                    </span>
-                                    <span className='shrink-0 text-caption text-text-tertiary'>
-                                      Sec. {assignment.section_name}
-                                    </span>
-                                  </div>
-
-                                  <div className='flex flex-wrap items-center gap-2'>
-                                    <Badge
-                                      tone={schedule ? 'success' : 'warning'}
-                                    >
-                                      {schedule ? 'Scheduled' : 'Pending'}
-                                    </Badge>
-                                    <span className='text-caption text-text-tertiary'>
-                                      {assignment.meetings?.[0]?.mode_display ??
-                                        'Class'}
-                                    </span>
-                                  </div>
-
-                                  {schedule && (
-                                    <span className='text-caption text-text-secondary'>
-                                      {schedule.day_display},{' '}
-                                      {schedule.start_time}
-                                      {schedule.room_name
-                                        ? ` · ${schedule.room_name}`
-                                        : ''}
-                                    </span>
-                                  )}
-                                </li>
-                              );
-                            }
-                          )}
-                        </ul>
-                      )}
-
-                      {remaining > 0 && (
-                        <Link
-                          to={`/registrar/teachers/${teacher.id}`}
-                          className='mt-auto inline-flex min-h-11 items-center gap-1 border-t border-border px-4 text-body-sm font-medium text-apple-green-700 transition-colors hover:bg-apple-green-50'
-                        >
-                          View {remaining} more assignment
-                          {remaining === 1 ? '' : 's'}
-                          <ChevronRight size={15} aria-hidden='true' />
-                        </Link>
-                      )}
-                    </Card>
-                  );
-                })}
-                </div>
+                                  View Loads
+                                </button>
+                                <Link
+                                  to={`/registrar/teachers/${teacher.id}`}
+                                  className='inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-surface-secondary text-text-secondary transition-colors hover:bg-apple-green-50 hover:text-apple-green-700'
+                                  title='View teacher assignments'
+                                  aria-label={`View teacher assignments for ${teacher.full_name}`}
+                                >
+                                  <ArrowUpRight size={15} aria-hidden='true' />
+                                </Link>
+                              </div>
+                            </TD>
+                          </TR>
+                        );
+                      })}
+                    </TBody>
+                  </Table>
+                </TableContainer>
               );
             })()}
           </section>
@@ -679,6 +707,128 @@ export default function RegistrarDashboardPage() {
             </Button>
           </div>
         </div>
+      </Modal>
+      <Modal
+        open={selectedTeacher !== null}
+        onClose={() => setSelectedTeacher(null)}
+        title={
+          selectedTeacher
+            ? `${selectedTeacher.full_name} — Teaching Loads`
+            : 'Teaching Loads'
+        }
+        description={
+          selectedTeacher
+            ? `${selectedTeacher.department_name || 'No department'} · ${
+                selectedTeacherAssignments.length
+              } ${
+                selectedTeacherAssignments.length === 1
+                  ? 'assignment'
+                  : 'assignments'
+              }`
+            : undefined
+        }
+        size='xl'
+        footer={
+          <>
+            <Button
+              type='button'
+              variant='secondary'
+              size='sm'
+              onClick={() => setSelectedTeacher(null)}
+            >
+              Close
+            </Button>
+            {selectedTeacher && (
+              <LinkButton
+                to={`/registrar/teachers/${selectedTeacher.id}`}
+                size='sm'
+                icon={<ArrowUpRight size={15} aria-hidden='true' />}
+              >
+                Open in Teachers
+              </LinkButton>
+            )}
+          </>
+        }
+      >
+        {selectedTeacherAssignments.length === 0 ? (
+          <p className='text-body-sm text-text-tertiary'>
+            No assignments this term.
+          </p>
+        ) : (
+          <TableContainer>
+            <Table className='min-w-[680px]'>
+              <THead>
+                <TR className='hover:bg-transparent'>
+                  <TH className='min-w-[15rem]'>Subject</TH>
+                  <TH>Section</TH>
+                  <TH>Mode</TH>
+                  <TH>Schedule &amp; Room</TH>
+                  <TH>Status</TH>
+                </TR>
+              </THead>
+              <TBody>
+                {selectedTeacherAssignments.map(
+                  (assignment: CourseAssignmentDetail) => {
+                    const assignmentSchedules = allSchedules.filter(
+                      (item: Schedule) => item.assignment === assignment.id
+                    );
+                    const deliveryMode =
+                      Array.from(
+                        new Set(
+                          (assignment.meetings ?? [])
+                            .map((meeting) => meeting.mode_display)
+                            .filter(Boolean)
+                        )
+                      ).join(' / ') || 'Class';
+
+                    return (
+                      <TR key={assignment.id}>
+                        <TD className='min-w-[15rem] font-medium text-text-primary'>
+                          {assignment.subject_label}
+                        </TD>
+                        <TD className='whitespace-nowrap text-body-sm text-text-secondary'>
+                          {assignment.section_name}
+                        </TD>
+                        <TD className='whitespace-nowrap text-body-sm text-text-secondary'>
+                          {deliveryMode}
+                        </TD>
+                        <TD className='text-body-sm text-text-secondary'>
+                          {assignmentSchedules.length > 0 ? (
+                            <div className='space-y-0.5'>
+                              {assignmentSchedules.map((schedule) => (
+                                <div key={schedule.id} className='whitespace-nowrap'>
+                                  {schedule.day_display}, {schedule.start_time}
+                                  {schedule.room_name
+                                    ? ` · ${schedule.room_name}`
+                                    : ''}
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className='text-text-tertiary'>Unscheduled</span>
+                          )}
+                        </TD>
+                        <TD className='whitespace-nowrap'>
+                          <Badge
+                            tone={
+                              assignmentSchedules.length > 0
+                                ? 'success'
+                                : 'warning'
+                            }
+                          >
+                            {assignmentSchedules.length > 0
+                              ? 'Scheduled'
+                              : 'Pending'}
+                          </Badge>
+                        </TD>
+                      </TR>
+                    );
+                  }
+                )}
+              </TBody>
+            </Table>
+          </TableContainer>
+        )}
       </Modal>
     </div>
   );
