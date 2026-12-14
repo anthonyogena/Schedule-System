@@ -1,4 +1,5 @@
 import { createBrowserRouter, Navigate, useLocation } from 'react-router-dom';
+import HomePage from './pages/HomePage';
 import Login from './pages/login/Login';
 import ResetPasswordPage from './pages/login/ResetPasswordPage';
 import UserGuidePage from './pages/UserGuidePage';
@@ -44,6 +45,10 @@ function LegacyRegistrarDashboardRedirect() {
 const Router = createBrowserRouter([
   {
     path: '/',
+    element: <HomePage />,
+  },
+  {
+    path: '/login',
     element: <Login />,
   },
   {

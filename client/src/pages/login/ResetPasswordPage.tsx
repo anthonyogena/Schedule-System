@@ -79,7 +79,7 @@ export default function ResetPasswordPage() {
               <p className='text-body text-text-secondary'>
                 You can now sign in with your new password.
               </p>
-              <LinkButton to='/' variant='primary' className='w-full'>
+              <LinkButton to='/login' variant='primary' className='w-full'>
                 <ArrowLeft size={16} aria-hidden='true' />
                 Back to sign in
               </LinkButton>
@@ -120,7 +120,7 @@ export default function ResetPasswordPage() {
                 Reset password
               </Button>
 
-              <LinkButton to='/' variant='ghost' className='w-full'>
+              <LinkButton to='/login' variant='ghost' className='w-full'>
                 <ArrowLeft size={16} aria-hidden='true' />
                 Back to sign in
               </LinkButton>

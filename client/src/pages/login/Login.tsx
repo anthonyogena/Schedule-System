@@ -2,16 +2,15 @@ import { useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  ArrowUpRight,
-  CalendarCheck,
+  BookOpen,
   CheckCircle2,
-  GraduationCap,
   ShieldCheck,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useSignIn } from '../../hooks/useAuth';
 import { accountService } from '../../services/Account.service';
 import { dashboardPathFor } from '../../utils/dashboardRoute';
+import { BrandMark } from '../../components/shared/BrandMark';
 import {
   Alert,
   Button,
@@ -23,22 +22,37 @@ const DEMO_PASSWORD = 'TestPass123!';
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
 const DEMO_ACCOUNTS = [
   {
-    label: 'Demo: Registrar',
+    label: 'Registrar',
     email: 'registrar.demo@cvsu.edu.ph',
     password: DEMO_PASSWORD,
     title: 'Registrar demo account',
   },
   {
-    label: 'Demo: Dept Head (Roberto)',
+    label: 'Dept Head',
     email: 'roberto.mendoza@cvsu.edu.ph',
     password: 'TestPass123',
     title: 'Department Head demo account — Roberto Mendoza',
   },
   {
-    label: 'Demo: Professor',
+    label: 'Professor',
     email: 'prof.delacruz@cvsu.edu.ph',
     password: DEMO_PASSWORD,
     title: 'Professor demo account',
+  },
+] as const;
+
+const ROLE_NOTES = [
+  {
+    role: 'Registrars',
+    detail: 'Manage master data, run scheduling engines, and publish term timetables.',
+  },
+  {
+    role: 'Department Heads',
+    detail: 'Verify faculty loads, room allocations, and submit term readiness.',
+  },
+  {
+    role: 'Professors',
+    detail: 'Configure weekly availability, busy blocks, and view personal schedules.',
   },
 ] as const;
 
@@ -98,86 +112,134 @@ export default function Login() {
   }
 
   return (
-    <div className='min-h-dvh bg-surface-secondary lg:grid lg:grid-cols-[1.08fr_0.92fr]'>
-      <aside className='relative hidden min-h-dvh flex-col border-r border-apple-green-100 bg-apple-green-50 p-8 lg:flex xl:p-12'>
+    <div className='min-h-dvh bg-surface-secondary lg:grid lg:grid-cols-[1.05fr_0.95fr]'>
+      {/* Academic Context Panel with Subtle Moving Vector Backdrop */}
+      <aside className='relative hidden min-h-dvh flex-col justify-between overflow-hidden border-r border-border bg-surface p-10 lg:flex xl:p-14'>
         <div
           aria-hidden='true'
           className='pointer-events-none absolute inset-0 overflow-hidden'
         >
-          <div className='absolute -right-16 -top-24 h-56 w-56 rounded-[2.5rem] border border-apple-green-200/60 bg-apple-green-100/40' />
-          <div className='absolute -bottom-32 -left-20 h-56 w-56 rounded-full bg-apple-green-100/40' />
-          <div className='absolute inset-x-10 bottom-12 h-px bg-apple-green-200/60' />
+          <svg
+            className='absolute -right-24 -bottom-24 h-[440px] w-[440px] text-apple-green-600/15 animate-float-slow'
+            viewBox='0 0 400 400'
+            fill='none'
+          >
+            <circle
+              cx='200'
+              cy='200'
+              r='168'
+              stroke='currentColor'
+              strokeWidth='1'
+              strokeDasharray='6 6'
+              className='animate-dash-flow'
+            />
+            <circle cx='200' cy='200' r='112' stroke='currentColor' strokeWidth='1' />
+            <path d='M32 200H368M200 32V368' stroke='currentColor' strokeWidth='0.75' />
+          </svg>
         </div>
 
-        <div className='relative z-10 flex items-center gap-3'>
-          <span className='grid h-11 w-11 place-items-center rounded-card bg-apple-green-600 text-white shadow-card'>
-            <CalendarCheck size={22} aria-hidden='true' />
-          </span>
-          <p className='text-h3 text-text-primary'>Scheduler</p>
+        <div className='relative z-10 flex items-center justify-between'>
+          <Link
+            to='/'
+            className='flex items-center gap-2.5 font-semibold tracking-tight text-text-primary group'
+          >
+            <BrandMark
+              size='lg'
+              className='transition-transform duration-200 group-hover:scale-105'
+            />
+            <span className='text-base tracking-[-0.015em]'>Schedule Maker</span>
+          </Link>
+
+          <Link
+            to='/'
+            className='inline-flex items-center gap-1.5 text-xs font-medium text-text-secondary hover:text-text-primary transition-colors'
+          >
+            <ArrowLeft size={14} aria-hidden='true' />
+            Back to Home
+          </Link>
         </div>
 
-        <div className='relative z-10 flex max-w-lg flex-1 flex-col justify-center space-y-7 py-8 xl:max-w-xl xl:space-y-9 xl:py-12'>
-          <h2 className='text-[2rem] font-semibold leading-[1.15] tracking-[-0.03em] text-text-primary xl:text-hero'>
-            Every class. Every room.{' '}
-            <span className='text-apple-green-700'>One clear schedule.</span>
-          </h2>
-          <p className='max-w-md text-body leading-relaxed text-text-secondary'>
-            Build conflict-free timetables, coordinate faculty and rooms, and
-            publish schedules students can actually find.
-          </p>
+        <div className='relative z-10 max-w-lg space-y-8 py-10 animate-rise-in'>
+          <div className='space-y-4'>
+            <h2 className='font-display text-3xl font-semibold leading-[1.12] tracking-[-0.02em] text-text-primary xl:text-4xl'>
+              Academic timetable portal for faculty and administration.
+            </h2>
+            <p className='text-[15px] leading-[1.6] text-text-secondary'>
+              Sign in with your institutional account to manage course loads,
+              faculty availability, room assignments, and term publication.
+            </p>
+          </div>
 
-          <ul className='flex flex-wrap items-center gap-x-6 gap-y-3 text-body-sm text-text-secondary'>
-            <li className='inline-flex items-center gap-1.5'>
-              <CheckCircle2
-                size={13}
-                className='text-apple-green-600'
-                aria-hidden='true'
-              />
-              Conflict-aware
-            </li>
-            <li className='inline-flex items-center gap-1.5'>
-              <CheckCircle2
-                size={13}
-                className='text-apple-green-600'
-                aria-hidden='true'
-              />
-              Room-aware
-            </li>
-            <li className='inline-flex items-center gap-1.5'>
-              <CheckCircle2
-                size={13}
-                className='text-apple-green-600'
-                aria-hidden='true'
-              />
-              Student-ready
-            </li>
-          </ul>
+          <div className='divide-y divide-border-light rounded-xl border border-border bg-surface-tertiary/90'>
+            {ROLE_NOTES.map((item) => (
+              <div key={item.role} className='px-5 py-3.5'>
+                <div className='flex items-center gap-2 text-sm font-semibold text-text-primary'>
+                  <CheckCircle2
+                    size={15}
+                    className='text-apple-green-600 shrink-0'
+                    aria-hidden='true'
+                  />
+                  {item.role}
+                </div>
+                <p className='mt-1 pl-6 text-xs leading-relaxed text-text-secondary'>
+                  {item.detail}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className='relative z-10 flex items-center justify-between border-t border-border-light pt-6 text-xs text-text-tertiary'>
+          <span>Schedule Maker · Academic Timetable System</span>
+          <Link
+            to='/guide'
+            className='inline-flex items-center gap-1.5 font-medium text-text-secondary hover:text-text-primary transition-colors'
+          >
+            <BookOpen size={13} aria-hidden='true' />
+            User Guide
+          </Link>
         </div>
       </aside>
 
-      <main className='relative flex min-h-dvh items-center justify-center bg-surface-secondary px-4 py-10 sm:px-6 lg:min-h-0 lg:px-10 xl:px-14'>
-        <div className='w-full max-w-[420px]'>
-          <div className='relative z-10 mb-6 flex items-center gap-3 lg:hidden'>
-            <span className='grid h-11 w-11 place-items-center rounded-card bg-apple-green-600 text-white shadow-card'>
-              <CalendarCheck size={22} aria-hidden='true' />
-            </span>
-            <p className='text-h3 text-text-primary'>Scheduler</p>
+      {/* Sign In Form Panel */}
+      <main className='flex min-h-dvh flex-col items-center justify-center bg-surface-secondary px-4 py-10 sm:px-6 lg:min-h-0 lg:px-10 xl:px-14'>
+        <div className='w-full max-w-[420px] animate-rise-in'>
+          <div className='mb-6 flex items-center justify-between lg:hidden'>
+            <Link
+              to='/'
+              className='flex items-center gap-2.5 font-semibold tracking-tight text-text-primary'
+            >
+              <BrandMark />
+              <span className='text-base'>Schedule Maker</span>
+            </Link>
+            <Link
+              to='/'
+              className='inline-flex items-center gap-1 text-xs font-medium text-text-secondary hover:text-text-primary'
+            >
+              <ArrowLeft size={14} aria-hidden='true' />
+              Home
+            </Link>
           </div>
 
-          <Card className='animate-rise-in overflow-hidden border-apple-green-100 shadow-card'>
+          <Card className='overflow-hidden border-border shadow-[0_12px_32px_rgba(29,29,31,0.07)]'>
             <div className='h-1 w-full bg-apple-green-600' aria-hidden='true' />
 
-            <div className='border-b border-border px-6 pb-6 pt-7 sm:px-8'>
-              <span className='mb-5 grid h-11 w-11 place-items-center rounded-control border border-apple-green-100 bg-apple-green-50 text-apple-green-700'>
-                <ShieldCheck size={19} aria-hidden='true' />
-              </span>
-              <h1 className='text-h1 text-text-primary'>
-                {isResetMode ? 'Reset your password' : 'Log in'}
+            <div className='border-b border-border px-6 pb-5 pt-6 sm:px-8'>
+              <div className='mb-4 flex items-center gap-2.5'>
+                <span className='grid h-9 w-9 place-items-center rounded-lg border border-apple-green-200 bg-apple-green-50 text-apple-green-700'>
+                  <ShieldCheck size={18} aria-hidden='true' />
+                </span>
+                <span className='text-xs font-medium text-text-tertiary'>
+                  Institutional Portal
+                </span>
+              </div>
+              <h1 className='font-display text-2xl font-semibold tracking-[-0.02em] text-text-primary'>
+                {isResetMode ? 'Reset your password' : 'Sign in'}
               </h1>
-              <p className='mt-2 text-body text-text-secondary'>
+              <p className='mt-1.5 text-sm text-text-secondary'>
                 {isResetMode
-                  ? 'Enter your account email and we’ll send a reset link.'
-                  : 'Use your university account to manage schedules, faculty, and rooms.'}
+                  ? 'Enter your institutional email and we’ll send a reset link.'
+                  : 'Enter your credentials to access your role dashboard.'}
               </p>
             </div>
 
@@ -196,7 +258,7 @@ export default function Login() {
                 <form onSubmit={handleForgotPassword} className='space-y-4'>
                   <TextField
                     id='reset-email'
-                    label='Email'
+                    label='Institutional Email'
                     type='email'
                     value={resetEmail}
                     onChange={(event) => setResetEmail(event.target.value)}
@@ -228,10 +290,10 @@ export default function Login() {
                   </Button>
                 </form>
               ) : (
-                <form onSubmit={handleSubmit} className='space-y-5'>
+                <form onSubmit={handleSubmit} className='space-y-4'>
                   <TextField
                     id='email'
-                    label='Email'
+                    label='Institutional Email'
                     type='email'
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
@@ -240,34 +302,33 @@ export default function Login() {
                     required
                   />
 
-                  <div className='space-y-1.5'>
-                    <TextField
-                      id='password'
-                      label='Password'
-                      type='password'
-                      value={password}
-                      onChange={(event) => setPassword(event.target.value)}
-                      placeholder='Enter your password'
-                      autoComplete='current-password'
-                      required
-                    />
-                  </div>
+                  <TextField
+                    id='password'
+                    label='Password'
+                    type='password'
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    placeholder='Enter your password'
+                    autoComplete='current-password'
+                    required
+                  />
 
                   <Button
                     type='submit'
                     loading={signIn.isPending}
-                    className='w-full'
+                    icon={<ArrowRight size={16} aria-hidden='true' />}
+                    className='w-full mt-2'
                   >
-                    {signIn.isPending ? 'Logging in...' : 'Login'}
+                    {signIn.isPending ? 'Signing in...' : 'Sign in'}
                   </Button>
                 </form>
               )}
             </div>
 
-            <div className='flex items-center justify-between gap-2 border-t border-border bg-surface-tertiary px-6 py-3 text-caption text-text-secondary sm:px-8'>
+            <div className='flex items-center justify-between gap-2 border-t border-border bg-surface-tertiary px-6 py-3 text-xs text-text-secondary sm:px-8'>
               <Link
                 to='/guide'
-                className='inline-flex min-h-9 items-center rounded-control font-medium text-apple-green-700 transition-colors hover:text-apple-green-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-apple-green-600'
+                className='inline-flex min-h-8 items-center font-medium text-apple-green-700 transition-colors hover:text-apple-green-800'
               >
                 Need help?
               </Link>
@@ -280,7 +341,7 @@ export default function Login() {
                     setError(null);
                     setResetStatus(null);
                   }}
-                  className='inline-flex min-h-9 items-center rounded-control font-medium text-apple-green-700 transition-colors hover:text-apple-green-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-apple-green-600'
+                  className='inline-flex min-h-8 items-center font-medium text-apple-green-700 transition-colors hover:text-apple-green-800'
                 >
                   Forgot password?
                 </button>
@@ -291,14 +352,14 @@ export default function Login() {
           {DEMO_MODE && !isResetMode && (
             <Card className='mt-5 border-dashed border-apple-green-200 px-4 py-4 sm:px-5'>
               <div>
-                <p className='text-body-sm font-semibold text-text-primary'>
+                <p className='text-xs font-semibold text-text-primary'>
                   Quick Demo Access
                 </p>
-                <p className='mt-0.5 text-caption text-text-secondary'>
-                  Fills the demo email and password — then press Login.
+                <p className='mt-0.5 text-xs text-text-secondary'>
+                  Fill demo credentials, then press Sign in.
                 </p>
               </div>
-              <div className='mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3'>
+              <div className='mt-3 grid grid-cols-3 gap-2'>
                 {DEMO_ACCOUNTS.map((account) => (
                   <Button
                     key={account.email}
@@ -312,37 +373,8 @@ export default function Login() {
                   </Button>
                 ))}
               </div>
-              <Link
-                to='/student'
-                className='mt-3 inline-flex items-center gap-1 rounded-control text-caption font-medium text-apple-green-700 transition-colors hover:text-apple-green-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-apple-green-600'
-              >
-                Open the public student schedule page
-                <ArrowUpRight size={14} aria-hidden='true' />
-              </Link>
             </Card>
           )}
-
-          <Link
-            to='/student'
-            className='mt-5 flex min-h-11 items-center gap-3 rounded-card border border-apple-green-200 bg-apple-green-50/50 p-4 transition-colors hover:border-apple-green-300 hover:bg-apple-green-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-apple-green-600'
-          >
-            <span className='grid h-10 w-10 shrink-0 place-items-center rounded-control border border-apple-green-200 bg-surface text-apple-green-700'>
-              <GraduationCap size={19} aria-hidden='true' />
-            </span>
-            <span className='min-w-0 flex-1'>
-              <span className='block text-body-sm font-semibold text-text-primary'>
-                Student schedule lookup
-              </span>
-              <span className='mt-0.5 block text-caption text-text-secondary'>
-                Find your section’s classes and rooms.
-              </span>
-            </span>
-            <ArrowUpRight
-              size={17}
-              className='shrink-0 text-apple-green-700'
-              aria-hidden='true'
-            />
-          </Link>
         </div>
       </main>
     </div>

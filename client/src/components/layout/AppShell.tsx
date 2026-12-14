@@ -12,6 +12,7 @@ import {
 import { cn } from '../../lib/cn';
 import { useMe, useSignOut } from '../../hooks/useAuth';
 import { ProfileDropdown } from '../shared/ProfileDropdown';
+import { BrandMark } from '../shared/BrandMark';
 
 export type AppNavItem = {
   to: string;
@@ -135,8 +136,8 @@ function LogoutButton({
 
 export function AppShell({
   roleLabel,
-  logoIcon: LogoIcon,
-  logoShape = 'rounded',
+  logoIcon: _LogoIcon,
+  logoShape: _logoShape = 'rounded',
   navItems,
   userInitials,
   userName,
@@ -215,14 +216,7 @@ export function AppShell({
               collapsed && 'justify-center px-0'
             )}
           >
-            <span
-              className={cn(
-                'grid h-9 w-9 shrink-0 place-items-center bg-apple-green-600 text-white',
-                logoShape === 'circle' ? 'rounded-full' : 'rounded-control'
-              )}
-            >
-              <LogoIcon size={18} aria-hidden='true' />
-            </span>
+            <BrandMark size='lg' />
             {!collapsed && (
               <div className='min-w-0'>
                 <p className='truncate text-body font-semibold text-text-primary'>
@@ -295,7 +289,9 @@ export function AppShell({
             tabIndex={-1}
             className='flex-1 px-4 py-5 sm:px-6 sm:py-6 lg:px-8 lg:py-8'
           >
-            <div className='w-full'>{children}</div>
+            <div key={pathname} className='w-full animate-rise-in'>
+              {children}
+            </div>
           </main>
         </div>
       </div>
@@ -318,14 +314,7 @@ export function AppShell({
         <div className='flex h-full flex-col'>
           <div className='flex h-16 shrink-0 items-center justify-between gap-2 border-b border-border px-4'>
             <div className='flex min-w-0 items-center gap-2.5'>
-              <span
-                className={cn(
-                  'grid h-9 w-9 shrink-0 place-items-center bg-apple-green-600 text-white',
-                  logoShape === 'circle' ? 'rounded-full' : 'rounded-control'
-                )}
-              >
-                <LogoIcon size={18} aria-hidden='true' />
-              </span>
+              <BrandMark size='lg' />
               <div className='min-w-0'>
                 <p className='truncate text-body font-semibold text-text-primary'>
                   {roleLabel}

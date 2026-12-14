@@ -30,9 +30,9 @@ export default function NotFound() {
           </Link>
           <Link
             to='/'
-            className='flex items-center gap-2 rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-text-primary transition hover:bg-surface-secondary'
+            className='flex items-center justify-center gap-2 rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-text-primary transition hover:bg-surface-secondary'
           >
-            Back to Login
+            Back to Home
           </Link>
         </div>
       </div>

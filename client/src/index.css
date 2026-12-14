@@ -1,38 +1,38 @@
 @import 'tailwindcss';
 
 @theme {
-  --color-apple-green-50: #f0faf4;
-  --color-apple-green-100: #dcf5e5;
-  --color-apple-green-200: #bbead0;
-  --color-apple-green-300: #88d9af;
-  --color-apple-green-400: #4ec088;
-  --color-apple-green-500: #2ba66a;
-  --color-apple-green-600: #1d8754;
-  --color-apple-green-700: #196c45;
-  --color-apple-green-800: #18563a;
-  --color-apple-green-900: #154731;
+  --color-apple-green-50: #f2f9f5;
+  --color-apple-green-100: #dff2e7;
+  --color-apple-green-200: #bfe4cf;
+  --color-apple-green-300: #8bd0aa;
+  --color-apple-green-400: #4bb57f;
+  --color-apple-green-500: #1f8a55;
+  --color-apple-green-600: #167245;
+  --color-apple-green-700: #125c38;
+  --color-apple-green-800: #0e472b;
+  --color-apple-green-900: #0a3621;
 
   --color-surface: #ffffff;
-  --color-surface-secondary: #f5f5f7;
-  --color-surface-tertiary: #fafafa;
-  --color-border: #e5e5ea;
-  --color-border-light: #f0f0f2;
-  --color-border-control: #8e8e93;
-  --color-text-primary: #1d1d1f;
-  --color-text-secondary: #5f5f66;
-  --color-text-tertiary: #74747b;
-  --color-text-disabled: #a1a1a6;
+  --color-surface-secondary: #f6f8f7;
+  --color-surface-tertiary: #fbfcfb;
+  --color-border: #e1e7e4;
+  --color-border-light: #edf2ef;
+  --color-border-control: #8b9690;
+  --color-text-primary: #111915;
+  --color-text-secondary: #4a5750;
+  --color-text-tertiary: #66736c;
+  --color-text-disabled: #9ca6a0;
 
-  --color-success: #196c45;
-  --color-success-soft: #f0faf4;
-  --color-success-border: #bbead0;
-  --color-warning: #92400e;
+  --color-success: #125c38;
+  --color-success-soft: #f2f9f5;
+  --color-success-border: #bfe4cf;
+  --color-warning: #9a4d08;
   --color-warning-soft: #fffbeb;
   --color-warning-border: #fde68a;
   --color-danger: #b91c1c;
   --color-danger-soft: #fef2f2;
   --color-danger-border: #fecaca;
-  --color-info: #1d4ed8;
+  --color-info: #1e40af;
   --color-info-soft: #eff6ff;
   --color-info-border: #bfdbfe;
 
@@ -96,8 +96,9 @@
   --shadow-overlay: 0 24px 64px -16px rgb(0 0 0 / 0.28);
 
   --font-sf:
-    'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Public Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
     Helvetica, Arial, sans-serif;
+  --font-serif: 'Source Serif 4', Georgia, Cambria, 'Times New Roman', serif;
 }
 
 @layer base {
@@ -195,6 +196,68 @@
   }
 
   .animate-rise-in {
-    animation: rise-in 650ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: rise-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .font-display {
+    font-family: var(--font-serif);
+  }
+}
+
+@keyframes float-slow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -12px, 0) rotate(2deg);
+  }
+}
+
+@keyframes float-slow-reverse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, 12px, 0) rotate(-2deg);
+  }
+}
+
+@keyframes drift-x {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(14px, -6px, 0);
+  }
+}
+
+@keyframes dash-flow {
+  to {
+    stroke-dashoffset: -48;
+  }
+}
+
+.animate-float-slow {
+  animation: float-slow 13s ease-in-out infinite;
+}
+
+.animate-float-slow-reverse {
+  animation: float-slow-reverse 16s ease-in-out infinite;
+}
+
+.animate-drift-x {
+  animation: drift-x 18s ease-in-out infinite;
+}
+
+.animate-dash-flow {
+  animation: dash-flow 8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-slow,
+  .animate-float-slow-reverse,
+  .animate-drift-x,
+  .animate-dash-flow {
+    animation: none;
   }
 }

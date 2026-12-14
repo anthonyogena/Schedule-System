@@ -759,8 +759,9 @@ export default function DepartmentHeadDashboard() {
   return (
     <section className='w-full space-y-6'>
       <PageHeader
+        eyebrow='Department Chair'
         title='Department Assignments'
-        description='Step 1: Review Preferences → Step 2: Assign Teaching Loads → Step 3: Submit to Registrar'
+        description='Step 1: Review Faculty Preferences → Step 2: Assign Teaching Loads → Step 3: Submit to Registrar'
         actions={
           <Button
             size='sm'

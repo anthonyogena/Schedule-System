@@ -11,6 +11,7 @@ import {
   Play,
   RefreshCw,
   Plus,
+  Search,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
@@ -89,6 +90,8 @@ export default function RegistrarDashboardPage() {
   const [generateTimeLimit, setGenerateTimeLimit] = useState(30);
   const [generateForce, setGenerateForce] = useState(false);
   const [lastGenerateResult, setLastGenerateResult] = useState<GenerateFromPublishedResponse | null>(null);
+  const [teacherSearch, setTeacherSearch] = useState('');
+  const [teacherFilter, setTeacherFilter] = useState<'all' | 'pending' | 'scheduled'>('all');
 
   const loading = teachersLoading || assignmentsLoading || schedulesLoading;
   const error = teachersError || assignmentsError || schedulesError;
@@ -165,8 +168,9 @@ export default function RegistrarDashboardPage() {
   return (
     <div className='space-y-6'>
       <PageHeader
-        title='Registrar dashboard'
-        description={`${termLabel} · A snapshot of teaching load and schedule progress.`}
+        eyebrow='Registrar Office'
+        title='Registrar Dashboard'
+        description={`${termLabel} · Teaching load coverage, faculty assignments, and schedule generation.`}
         actions={
           <div className='flex w-full flex-row flex-wrap items-center gap-2 max-sm:items-stretch lg:w-auto'>
             <LinkButton
@@ -226,45 +230,83 @@ export default function RegistrarDashboardPage() {
         </>
       ) : (
         <>
-          <div className='flex flex-wrap gap-3'>
+          <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4'>
             <StatCard
               icon={Users}
               label='Teachers'
               value={teachersList.length}
               hint='Active teaching staff'
-              className='grow shrink basis-40 min-w-0'
             />
             <StatCard
               icon={BookOpen}
               label='Assignments'
               value={allAssignments.length}
               hint='Course sections this term'
-              className='grow shrink basis-40 min-w-0'
             />
             <StatCard
               icon={Clock}
-              label='Unscheduled meetings'
+              label='Unscheduled'
               value={unscheduledCount}
-              hint={unscheduledCount > 0 ? 'Needs attention' : 'All scheduled'}
-              className='grow shrink basis-40 min-w-0'
+              hint={unscheduledCount > 0 ? 'Needs timetable placement' : 'All assignments placed'}
             />
             <StatCard
               icon={Activity}
               label='Schedules created'
               value={allSchedules.length}
-              hint='Classes placed in the timetable'
-              className='grow shrink basis-40 min-w-0'
+              hint='Classes placed in timetable'
             />
-            {publishedCount > 0 && (
-              <StatCard
-                icon={BookOpen}
-                label='Published Preferences'
-                value={publishedCount}
-                hint='Ready for schedule generation'
-                className='grow shrink basis-40 min-w-0'
-              />
-            )}
           </div>
+
+          {allAssignments.length > 0 && (
+            <Card className='border-border bg-surface p-4 sm:p-5'>
+              <div className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
+                <div className='space-y-1'>
+                  <div className='flex items-center gap-2'>
+                    <h2 className='text-sm font-semibold text-text-primary'>
+                      Term Scheduling Readiness
+                    </h2>
+                    <Badge
+                      tone={unscheduledCount === 0 ? 'success' : 'warning'}
+                      size='sm'
+                    >
+                      {allAssignments.length - unscheduledCount} / {allAssignments.length} assigned
+                    </Badge>
+                  </div>
+                  <p className='text-xs text-text-secondary'>
+                    {unscheduledCount === 0
+                      ? 'All course assignments have placed timetable meetings.'
+                      : `${unscheduledCount} course assignment${unscheduledCount === 1 ? '' : 's'} still need timetable placement.`}
+                  </p>
+                </div>
+                <div className='flex flex-wrap items-center gap-2'>
+                  <LinkButton
+                    to='/registrar/master-data'
+                    variant='secondary'
+                    size='sm'
+                  >
+                    Master Data
+                  </LinkButton>
+                  <LinkButton
+                    to='/registrar/schedule-management'
+                    variant='secondary'
+                    size='sm'
+                  >
+                    Schedule Management
+                  </LinkButton>
+                </div>
+              </div>
+              <div className='mt-3 h-2 w-full overflow-hidden rounded-full bg-surface-secondary'>
+                <div
+                  className='h-full rounded-full bg-apple-green-600 transition-all'
+                  style={{
+                    width: `${Math.round(
+                      ((allAssignments.length - unscheduledCount) / allAssignments.length) * 100
+                    )}%`,
+                  }}
+                />
+              </div>
+            </Card>
+          )}
 
           {publishedCount > 0 && lastGenerateResult && (
             <Card className='bg-apple-green-50 border-apple-green-200'>
@@ -296,29 +338,82 @@ export default function RegistrarDashboardPage() {
           )}
 
           <section className='space-y-4'>
-            <div className='flex flex-wrap items-end justify-between gap-2'>
+            <div className='flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between'>
               <div>
                 <h2 className='text-h2 text-text-primary'>
-                  Teachers and assignments
+                  Faculty &amp; Teaching Loads
                 </h2>
                 <p className='mt-0.5 text-body-sm text-text-secondary'>
-                  Open a teacher to review or adjust their schedule.
+                  Select a faculty member to inspect or adjust their timetable.
                 </p>
               </div>
-              <Badge tone='neutral' size='md'>
-                {teachersList.length} teachers
-              </Badge>
+              <div className='flex flex-wrap items-center gap-2'>
+                <div className='relative w-full sm:w-56'>
+                  <Search
+                    size={15}
+                    aria-hidden='true'
+                    className='pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary'
+                  />
+                  <input
+                    type='search'
+                    value={teacherSearch}
+                    onChange={(e) => setTeacherSearch(e.target.value)}
+                    placeholder='Search faculty…'
+                    aria-label='Search faculty'
+                    className='h-9 w-full rounded-lg border border-border bg-surface pl-8 pr-3 text-sm text-text-primary placeholder:text-text-tertiary focus:border-apple-green-600 focus:outline-none'
+                  />
+                </div>
+                <div className='inline-flex rounded-lg border border-border bg-surface-secondary p-0.5 text-xs font-medium'>
+                  {(['all', 'pending', 'scheduled'] as const).map((filterKey) => (
+                    <button
+                      key={filterKey}
+                      type='button'
+                      onClick={() => setTeacherFilter(filterKey)}
+                      className={`rounded-md px-2.5 py-1 capitalize transition-colors ${
+                        teacherFilter === filterKey
+                          ? 'bg-surface text-text-primary shadow-sm'
+                          : 'text-text-secondary hover:text-text-primary'
+                      }`}
+                    >
+                      {filterKey}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
 
-            {teachersList.length === 0 ? (
-              <EmptyState
-                icon={Users}
-                title='No teachers yet'
-                description='Teachers will appear here once they are added to the system.'
-              />
-            ) : (
-              <div className='grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3'>
-                {teachersList.map((teacher: TeacherListItem) => {
+            {(() => {
+              const filteredTeachers = teachersList.filter((teacher: TeacherListItem) => {
+                const matchesSearch =
+                  !teacherSearch.trim() ||
+                  teacher.full_name.toLowerCase().includes(teacherSearch.toLowerCase()) ||
+                  (teacher.department_name ?? '').toLowerCase().includes(teacherSearch.toLowerCase());
+                if (!matchesSearch) return false;
+                if (teacherFilter === 'all') return true;
+                const tAssignments = allAssignments.filter((a: CourseAssignmentDetail) => a.prof === teacher.id);
+                const tUnscheduled = tAssignments.filter(
+                  (a: CourseAssignmentDetail) => !allSchedules.some((s: Schedule) => s.assignment === a.id)
+                ).length;
+                return teacherFilter === 'pending' ? tUnscheduled > 0 : tUnscheduled === 0;
+              });
+
+              if (filteredTeachers.length === 0) {
+                return (
+                  <EmptyState
+                    icon={Users}
+                    title={teachersList.length === 0 ? 'No teachers yet' : 'No matching faculty'}
+                    description={
+                      teachersList.length === 0
+                        ? 'Teachers will appear here once they are added to the system.'
+                        : 'Try clearing your search or switching the status filter.'
+                    }
+                  />
+                );
+              }
+
+              return (
+                <div className='grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3'>
+                  {filteredTeachers.map((teacher: TeacherListItem) => {
                   const teacherAssignments = allAssignments.filter(
                     (assignment: CourseAssignmentDetail) =>
                       assignment.prof === teacher.id
@@ -443,8 +538,9 @@ export default function RegistrarDashboardPage() {
                     </Card>
                   );
                 })}
-              </div>
-            )}
+                </div>
+              );
+            })()}
           </section>
         </>
       )}

@@ -25,9 +25,9 @@ export function PageHeader({
   className,
 }: PageHeaderProps) {
   return (
-    <header className={cn('space-y-4', className)}>
+    <header className={cn('space-y-4 border-b border-border-light pb-5', className)}>
       <div className='flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between'>
-        <div className='min-w-0 space-y-1.5'>
+        <div className='min-w-0 space-y-1'>
           {backTo && (
             <Link
               to={backTo}
@@ -37,14 +37,18 @@ export function PageHeader({
               {backLabel}
             </Link>
           )}
-          {eyebrow && (
-            <p className='text-overline uppercase text-text-tertiary'>
-              {eyebrow}
-            </p>
-          )}
-          <h1 className='text-h1 text-text-primary sm:text-display'>{title}</h1>
+          <div className='flex flex-wrap items-center gap-2.5'>
+            <h1 className='font-display text-h1 text-text-primary sm:text-display tracking-[-0.02em]'>
+              {title}
+            </h1>
+            {eyebrow && (
+              <span className='inline-flex items-center rounded-md border border-apple-green-200 bg-apple-green-50 px-2 py-0.5 text-xs font-medium text-apple-green-800'>
+                {eyebrow}
+              </span>
+            )}
+          </div>
           {description && (
-            <p className='max-w-2xl text-body text-text-secondary'>
+            <p className='max-w-2xl text-body-sm sm:text-body text-text-secondary'>
               {description}
             </p>
           )}
