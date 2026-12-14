@@ -98,12 +98,12 @@ Avoid gradients completely. Do NOT use `bg-gradient-*`, `from-*`, `via-*`, or `t
 
 Text colors are contrast-checked against white:
 
-- Primary: `#1d1d1f`
-- Secondary: `#5f5f66` (passes 4.5:1)
-- Tertiary: `#74747b` (passes 4.5:1)
-- Disabled: `#a1a1a6` (disabled states only)
+- Primary: `#1a1e19`
+- Secondary: `#3c423a` (passes 4.5:1)
+- Tertiary: `#6b7067` (passes 4.5:1)
+- Disabled: `#9ca6a0` (disabled states only)
 
-Control borders use `--color-border-control` (`#8e8e93`) so inputs remain identifiable at 3:1.
+Control borders use `--color-border-control` (`#8b9690`) so inputs remain identifiable at 3:1.
 
 Do not use white text on `apple-green-400`. Use `apple-green-600` or darker for solid green surfaces, or `apple-green-700` for text on green-tinted surfaces.
 
@@ -116,43 +116,43 @@ Keep the application's design tokens centralized in `index.css`.
 ### Color tokens
 
 ```css
---color-apple-green-50: #f0faf4;
---color-apple-green-100: #dcf5e5;
---color-apple-green-200: #bbead0;
---color-apple-green-300: #88d9af;
---color-apple-green-400: #4ec088;
---color-apple-green-500: #2ba66a;
---color-apple-green-600: #1d8754;
---color-apple-green-700: #196c45;
---color-apple-green-800: #18563a;
---color-apple-green-900: #154731;
+--color-apple-green-50: #f1f6f2;
+--color-apple-green-100: #eaf1ec;
+--color-apple-green-200: #cde3d5;
+--color-apple-green-300: #a5c9b2;
+--color-apple-green-400: #5d9b78;
+--color-apple-green-500: #3a8058;
+--color-apple-green-600: #1e6b47;
+--color-apple-green-700: #185c3d;
+--color-apple-green-800: #145233;
+--color-apple-green-900: #0e3d26;
 
 --color-surface: #ffffff;
---color-surface-secondary: #f5f5f7;
---color-surface-tertiary: #fafafa;
---color-border: #e5e5ea;
---color-border-light: #f0f0f2;
---color-border-control: #8e8e93;
---color-text-primary: #1d1d1f;
---color-text-secondary: #5f5f66;
---color-text-tertiary: #74747b;
---color-text-disabled: #a1a1a6;
+--color-surface-secondary: #f5f5f5;
+--color-surface-tertiary: #fbfbfb;
+--color-border: #e6e6e6;
+--color-border-light: #f0f0f0;
+--color-border-control: #8b9690;
+--color-text-primary: #1a1e19;
+--color-text-secondary: #3c423a;
+--color-text-tertiary: #6b7067;
+--color-text-disabled: #9ca6a0;
 
---color-success: #196c45;
---color-success-soft: #f0faf4;
---color-success-border: #bbead0;
---color-warning: #92400e;
---color-warning-soft: #fffbeb;
---color-warning-border: #fde68a;
---color-danger: #b91c1c;
---color-danger-soft: #fef2f2;
---color-danger-border: #fecaca;
---color-info: #1d4ed8;
---color-info-soft: #eff6ff;
---color-info-border: #bfdbfe;
+--color-success: #1e6b47;
+--color-success-soft: #eaf1ec;
+--color-success-border: #b9d6c5;
+--color-warning: #7a5f14;
+--color-warning-soft: #f8f1da;
+--color-warning-border: #e5d69a;
+--color-danger: #b3261e;
+--color-danger-soft: #fdf1f0;
+--color-danger-border: #f3c6c2;
+--color-info: #2b4fb8;
+--color-info-soft: #e9eefb;
+--color-info-border: #c3d0ee;
 
 --font-sf:
-  'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+  'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
   Helvetica, Arial, sans-serif;
 ```
 

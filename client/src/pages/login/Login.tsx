@@ -4,6 +4,7 @@ import {
   ArrowRight,
   BookOpen,
   CheckCircle2,
+  HelpCircle,
   ShieldCheck,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -11,35 +12,14 @@ import { useSignIn } from '../../hooks/useAuth';
 import { accountService } from '../../services/Account.service';
 import { dashboardPathFor } from '../../utils/dashboardRoute';
 import { BrandMark } from '../../components/shared/BrandMark';
+import { Reveal } from '../../components/shared/Reveal';
 import {
   Alert,
   Button,
   Card,
+  Modal,
   TextField,
 } from '../../components/ui';
-
-const DEMO_PASSWORD = 'TestPass123!';
-const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
-const DEMO_ACCOUNTS = [
-  {
-    label: 'Registrar',
-    email: 'registrar.demo@cvsu.edu.ph',
-    password: DEMO_PASSWORD,
-    title: 'Registrar demo account',
-  },
-  {
-    label: 'Dept Head',
-    email: 'roberto.mendoza@cvsu.edu.ph',
-    password: 'TestPass123',
-    title: 'Department Head demo account — Roberto Mendoza',
-  },
-  {
-    label: 'Professor',
-    email: 'prof.delacruz@cvsu.edu.ph',
-    password: DEMO_PASSWORD,
-    title: 'Professor demo account',
-  },
-] as const;
 
 const ROLE_NOTES = [
   {
@@ -67,6 +47,8 @@ export default function Login() {
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+  const [remember, setRemember] = useState(true);
+  const [helpOpen, setHelpOpen] = useState(false);
 
   const signIn = useSignIn();
   const navigate = useNavigate();
@@ -103,12 +85,6 @@ export default function Login() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in');
     }
-  }
-
-  function fillDemoAccount(account: (typeof DEMO_ACCOUNTS)[number]) {
-    setEmail(account.email);
-    setPassword(account.password);
-    setError(null);
   }
 
   return (
@@ -171,20 +147,22 @@ export default function Login() {
           </div>
 
           <div className='divide-y divide-border-light rounded-xl border border-border bg-surface-tertiary/90'>
-            {ROLE_NOTES.map((item) => (
-              <div key={item.role} className='px-5 py-3.5'>
-                <div className='flex items-center gap-2 text-sm font-semibold text-text-primary'>
-                  <CheckCircle2
-                    size={15}
-                    className='text-apple-green-600 shrink-0'
-                    aria-hidden='true'
-                  />
-                  {item.role}
+            {ROLE_NOTES.map((item, index) => (
+              <Reveal key={item.role} delay={index * 90}>
+                <div className='px-5 py-3.5'>
+                  <div className='flex items-center gap-2 text-sm font-semibold text-text-primary'>
+                    <CheckCircle2
+                      size={15}
+                      className='text-apple-green-600 shrink-0'
+                      aria-hidden='true'
+                    />
+                    {item.role}
+                  </div>
+                  <p className='mt-1 pl-6 text-xs leading-relaxed text-text-secondary'>
+                    {item.detail}
+                  </p>
                 </div>
-                <p className='mt-1 pl-6 text-xs leading-relaxed text-text-secondary'>
-                  {item.detail}
-                </p>
-              </div>
+              </Reveal>
             ))}
           </div>
         </div>
@@ -221,7 +199,8 @@ export default function Login() {
             </Link>
           </div>
 
-          <Card className='overflow-hidden border-border shadow-[0_12px_32px_rgba(29,29,31,0.07)]'>
+          <Reveal variant='scale' delay={120}>
+            <Card className='overflow-hidden border-border shadow-[0_12px_32px_rgba(29,29,31,0.07)]'>
             <div className='h-1 w-full bg-apple-green-600' aria-hidden='true' />
 
             <div className='border-b border-border px-6 pb-5 pt-6 sm:px-8'>
@@ -313,25 +292,39 @@ export default function Login() {
                     required
                   />
 
+                  <label className='flex items-center gap-2 text-body-sm text-text-secondary select-none'>
+                    <input
+                      type='checkbox'
+                      checked={remember}
+                      onChange={(event) => setRemember(event.target.checked)}
+                      className='h-4 w-4 rounded border-border-control text-apple-green-600 accent-apple-green-600'
+                    />
+                    Remember me on this device
+                  </label>
+
                   <Button
                     type='submit'
                     loading={signIn.isPending}
                     icon={<ArrowRight size={16} aria-hidden='true' />}
                     className='w-full mt-2'
                   >
-                    {signIn.isPending ? 'Signing in...' : 'Sign in'}
+                    {signIn.isPending
+                      ? 'Signing in...'
+                      : 'Sign in'}
                   </Button>
                 </form>
               )}
             </div>
 
             <div className='flex items-center justify-between gap-2 border-t border-border bg-surface-tertiary px-6 py-3 text-xs text-text-secondary sm:px-8'>
-              <Link
-                to='/guide'
-                className='inline-flex min-h-8 items-center font-medium text-apple-green-700 transition-colors hover:text-apple-green-800'
+              <button
+                type='button'
+                onClick={() => setHelpOpen(true)}
+                className='inline-flex min-h-8 items-center gap-1 font-medium text-apple-green-700 transition-colors hover:text-apple-green-800'
               >
+                <HelpCircle size={14} aria-hidden='true' />
                 Need help?
-              </Link>
+              </button>
               {!isResetMode && (
                 <button
                   type='button'
@@ -348,35 +341,37 @@ export default function Login() {
               )}
             </div>
           </Card>
-
-          {DEMO_MODE && !isResetMode && (
-            <Card className='mt-5 border-dashed border-apple-green-200 px-4 py-4 sm:px-5'>
-              <div>
-                <p className='text-xs font-semibold text-text-primary'>
-                  Quick Demo Access
-                </p>
-                <p className='mt-0.5 text-xs text-text-secondary'>
-                  Fill demo credentials, then press Sign in.
-                </p>
-              </div>
-              <div className='mt-3 grid grid-cols-3 gap-2'>
-                {DEMO_ACCOUNTS.map((account) => (
-                  <Button
-                    key={account.email}
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    onClick={() => fillDemoAccount(account)}
-                    title={account.title}
-                  >
-                    {account.label}
-                  </Button>
-                ))}
-              </div>
-            </Card>
-          )}
+          </Reveal>
         </div>
       </main>
+
+      <Modal
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        title='Need help signing in?'
+        size='sm'
+      >
+        <div className='space-y-4 text-body-sm text-text-secondary'>
+          <div>
+            <p className='font-semibold text-text-primary'>Forgot your password?</p>
+            <p className='mt-1'>
+              Use the “Forgot password?” link to request a reset link at your
+              institutional email address.
+            </p>
+          </div>
+          <div>
+            <p className='font-semibold text-text-primary'>Need account access?</p>
+            <p className='mt-1'>
+              Accounts are issued by the university. Contact IT Services to
+              request or unlock an account.
+            </p>
+          </div>
+          <p className='text-caption text-text-tertiary'>
+            Your credentials are verified against the institutional directory and
+            never stored in plain text.
+          </p>
+        </div>
+      </Modal>
     </div>
   );
 }

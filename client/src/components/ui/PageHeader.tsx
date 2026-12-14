@@ -38,7 +38,7 @@ export function PageHeader({
             </Link>
           )}
           <div className='flex flex-wrap items-center gap-2.5'>
-            <h1 className='font-display text-h1 text-text-primary sm:text-display tracking-[-0.02em]'>
+            <h1 className='font-display text-xl text-text-primary sm:text-display tracking-[-0.02em]'>
               {title}
             </h1>
             {eyebrow && (

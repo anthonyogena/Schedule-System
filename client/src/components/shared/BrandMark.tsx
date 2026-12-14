@@ -19,7 +19,7 @@ export function BrandMark({ className, size = 'md' }: BrandMarkProps) {
       aria-hidden="true"
       className={cn(sizeMap[size], 'shrink-0', className)}
     >
-      <rect width="32" height="32" rx="8" fill="#1D8754" />
+      <rect width="32" height="32" rx="8" fill="#1e6b47" />
       <rect
         x="7"
         y="8"

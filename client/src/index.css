@@ -1,40 +1,40 @@
 @import 'tailwindcss';
 
 @theme {
-  --color-apple-green-50: #f2f9f5;
-  --color-apple-green-100: #dff2e7;
-  --color-apple-green-200: #bfe4cf;
-  --color-apple-green-300: #8bd0aa;
-  --color-apple-green-400: #4bb57f;
-  --color-apple-green-500: #1f8a55;
-  --color-apple-green-600: #167245;
-  --color-apple-green-700: #125c38;
-  --color-apple-green-800: #0e472b;
-  --color-apple-green-900: #0a3621;
+  --color-apple-green-50: #f1f6f2;
+  --color-apple-green-100: #eaf1ec;
+  --color-apple-green-200: #cde3d5;
+  --color-apple-green-300: #a5c9b2;
+  --color-apple-green-400: #5d9b78;
+  --color-apple-green-500: #3a8058;
+  --color-apple-green-600: #1e6b47;
+  --color-apple-green-700: #185c3d;
+  --color-apple-green-800: #145233;
+  --color-apple-green-900: #0e3d26;
 
   --color-surface: #ffffff;
-  --color-surface-secondary: #f6f8f7;
-  --color-surface-tertiary: #fbfcfb;
-  --color-border: #e1e7e4;
-  --color-border-light: #edf2ef;
+  --color-surface-secondary: #f5f5f5;
+  --color-surface-tertiary: #fbfbfb;
+  --color-border: #e6e6e6;
+  --color-border-light: #f0f0f0;
   --color-border-control: #8b9690;
-  --color-text-primary: #111915;
-  --color-text-secondary: #4a5750;
-  --color-text-tertiary: #66736c;
+  --color-text-primary: #1a1e19;
+  --color-text-secondary: #3c423a;
+  --color-text-tertiary: #6b7067;
   --color-text-disabled: #9ca6a0;
 
-  --color-success: #125c38;
-  --color-success-soft: #f2f9f5;
-  --color-success-border: #bfe4cf;
-  --color-warning: #9a4d08;
-  --color-warning-soft: #fffbeb;
-  --color-warning-border: #fde68a;
-  --color-danger: #b91c1c;
-  --color-danger-soft: #fef2f2;
-  --color-danger-border: #fecaca;
-  --color-info: #1e40af;
-  --color-info-soft: #eff6ff;
-  --color-info-border: #bfdbfe;
+  --color-success: #1e6b47;
+  --color-success-soft: #eaf1ec;
+  --color-success-border: #b9d6c5;
+  --color-warning: #7a5f14;
+  --color-warning-soft: #f8f1da;
+  --color-warning-border: #e5d69a;
+  --color-danger: #b3261e;
+  --color-danger-soft: #fdf1f0;
+  --color-danger-border: #f3c6c2;
+  --color-info: #2b4fb8;
+  --color-info-soft: #e9eefb;
+  --color-info-border: #c3d0ee;
 
   --text-xs: 0.75rem;
   --text-xs--line-height: 1rem;
@@ -96,9 +96,10 @@
   --shadow-overlay: 0 24px 64px -16px rgb(0 0 0 / 0.28);
 
   --font-sf:
-    'Public Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
     Helvetica, Arial, sans-serif;
-  --font-serif: 'Source Serif 4', Georgia, Cambria, 'Times New Roman', serif;
+  --font-serif:
+    'Inter', Georgia, Cambria, 'Times New Roman', serif;
 }
 
 @layer base {
@@ -260,4 +261,38 @@
   .animate-dash-flow {
     animation: none;
   }
+}
+
+/* Scroll-triggered reveal (used by components/shared/Reveal.tsx) */
+.reveal {
+  opacity: 0;
+  transition:
+    opacity 620ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.reveal-rise {
+  transform: translateY(16px);
+}
+
+.reveal-fade {
+  transform: none;
+}
+
+.reveal-scale {
+  transform: scale(0.985);
+}
+
+.reveal-left {
+  transform: translateX(-20px);
+}
+
+.reveal-right {
+  transform: translateX(20px);
+}
+
+.reveal-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
 }

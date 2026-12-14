@@ -1,9 +1,12 @@
 // components/calendar/ClassList.tsx
 import { useState } from 'react';
+import { ArrowUpRight } from 'lucide-react';
 import { ModeBadge } from '../../components/shared/ModeBadge';
-import { formatCompactTime } from '../../utils/timeMapping';
-import type { PublicClass } from '../../types/Types';
+import { Reveal } from '../../components/shared/Reveal';
+import { DAY_LABELS, type PublicClass } from '../../types/Types';
 import { ClassDetailModal } from './ClassDetailModal';
+
+const DAY_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 interface ClassListProps {
   classes: PublicClass[];
@@ -11,118 +14,76 @@ interface ClassListProps {
 
 export function ClassList({ classes }: ClassListProps) {
   const [selectedClass, setSelectedClass] = useState<PublicClass | null>(null);
+
   const sorted = [...classes].sort((a: PublicClass, b: PublicClass) => {
     if (a.day !== b.day) return a.day - b.day;
     return a.start_time.localeCompare(b.start_time);
   });
 
-  const DAY_LABELS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const days = [0, 1, 2, 3, 4, 5]
+    .map((day) => ({ day, items: sorted.filter((c) => c.day === day) }))
+    .filter((group) => group.items.length > 0);
 
   return (
     <>
-      <div className='hidden rounded-card border border-border bg-surface overflow-x-auto md:block'>
-        <table className='w-full text-xs'>
-          <thead className='sticky top-0 z-10 bg-surface border-b border-border'>
-            <tr className='text-left text-[10px] text-text-secondary uppercase'>
-              <th className='px-2 py-2 sm:px-3'>Day</th>
-              <th className='px-2 py-2 sm:px-3'>Time</th>
-              <th className='px-2 py-2 sm:px-3'>Course</th>
-              <th className='hidden px-2 py-2 sm:table-cell sm:px-3'>Section</th>
-              <th className='hidden px-2 py-2 sm:table-cell sm:px-3'>Professor</th>
-              <th className='hidden px-2 py-2 sm:table-cell sm:px-3'>Room</th>
-              <th className='px-2 py-2 sm:px-3'>Mode</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sorted.map((cls: PublicClass) => (
-              <tr
-                key={cls.id}
-                onClick={() => setSelectedClass(cls)}
-                tabIndex={0}
-                role='button'
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    setSelectedClass(cls);
-                  }
-                }}
-                className='cursor-pointer border-b border-border-light transition-colors hover:bg-surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-apple-green-400'
-              >
-                <td className='px-2 py-2 text-text-secondary sm:px-3'>{DAY_LABELS[cls.day]}</td>
-                <td className='px-2 py-2 text-text-secondary sm:px-3'>
-                  {formatCompactTime(cls.start_time, cls.end_time)}
-                </td>
-                <td className='max-w-[160px] truncate px-2 py-2 text-text-primary sm:px-3'>
-                  {cls.subject.code} - {cls.subject.title}
-                </td>
-                <td className='hidden px-2 py-2 text-text-secondary truncate sm:table-cell sm:px-3'>
-                  {cls.section.name}
-                </td>
-                <td className='hidden px-2 py-2 text-text-secondary truncate sm:table-cell sm:px-3'>
-                  {cls.professor.name}
-                </td>
-                <td className='hidden px-2 py-2 text-text-secondary truncate sm:table-cell sm:px-3'>
-                  {cls.room?.name ?? 'Online / Asynchronous'}
-                </td>
-                <td className='px-2 py-2 sm:px-3'>
-                  <ModeBadge mode={cls.mode_display} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <div className='space-y-6'>
+        {days.map(({ day, items }, index) => (
+          <Reveal key={day} delay={index * 60}>
+            <section aria-label={DAY_LABELS[day]}>
+            <h3 className='mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-text-tertiary'>
+              <span className='inline-flex h-5 w-9 items-center justify-center rounded bg-apple-green-50 text-[11px] font-semibold text-apple-green-700'>
+                {DAY_SHORT[day]}
+              </span>
+              {DAY_LABELS[day]}
+            </h3>
 
-      <ul className='space-y-2.5 md:hidden'>
-        {sorted.map((cls: PublicClass) => (
-          <li key={cls.id}>
-            <button
-              type='button'
-              onClick={() => setSelectedClass(cls)}
-              className='w-full rounded-card border border-border bg-surface p-3.5 text-left transition-colors hover:border-apple-green-300'
-            >
-              <div className='flex items-start justify-between gap-2'>
-                <div className='min-w-0'>
-                  <p className='text-body-sm font-semibold text-text-primary'>
-                    {cls.subject.code}
-                  </p>
-                  <p className='line-clamp-2 text-caption text-text-secondary'>
-                    {cls.subject.title}
-                  </p>
-                </div>
-                <ModeBadge mode={cls.mode_display} />
-              </div>
+            <div className='overflow-hidden rounded-card border border-border bg-surface'>
+              {items.map((cls: PublicClass, index: number) => (
+                <button
+                  key={cls.id}
+                  type='button'
+                  onClick={() => setSelectedClass(cls)}
+                  className={`flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-apple-green-400 sm:gap-4 ${
+                    index > 0 ? 'border-t border-border-light' : ''
+                  }`}
+                >
+                  <span className='w-24 shrink-0 text-xs font-medium tabular-nums text-text-secondary'>
+                    {cls.start_time} – {cls.end_time}
+                  </span>
 
-              <dl className='mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 border-t border-border-light pt-2.5 text-caption'>
-                <div>
-                  <dt className='text-text-tertiary'>Day</dt>
-                  <dd className='text-text-primary'>{DAY_LABELS[cls.day]}</dd>
-                </div>
-                <div>
-                  <dt className='text-text-tertiary'>Time</dt>
-                  <dd className='text-text-primary'>
-                    {formatCompactTime(cls.start_time, cls.end_time)}
-                  </dd>
-                </div>
-                <div>
-                  <dt className='text-text-tertiary'>Section</dt>
-                  <dd className='text-text-primary'>{cls.section.name}</dd>
-                </div>
-                <div>
-                  <dt className='text-text-tertiary'>Room</dt>
-                  <dd className='text-text-primary'>
-                    {cls.room?.name ?? 'Online / Asynchronous'}
-                  </dd>
-                </div>
-                <div className='col-span-2'>
-                  <dt className='text-text-tertiary'>Professor</dt>
-                  <dd className='text-text-primary'>{cls.professor.name}</dd>
-                </div>
-              </dl>
-            </button>
-          </li>
+                  <div className='min-w-0 flex-1'>
+                    <p className='truncate text-sm font-medium text-text-primary'>
+                      {cls.subject.code} · {cls.subject.title}
+                    </p>
+                    <p className='truncate text-xs text-text-tertiary'>
+                      {[cls.department_name, cls.section.program]
+                        .filter(Boolean)
+                        .join(' · ') || '—'}{' '}
+                      · {cls.section.name}
+                    </p>
+                  </div>
+
+                  <div className='hidden min-w-0 text-xs text-text-secondary sm:block'>
+                    <p className='truncate'>{cls.professor.name}</p>
+                    <p className='truncate text-text-tertiary'>
+                      {cls.room?.name ?? 'Online / Asynchronous'}
+                    </p>
+                  </div>
+
+                  <div className='flex shrink-0 items-center gap-2'>
+                    <ModeBadge mode={cls.mode_display} />
+                    <span className='hidden items-center gap-0.5 text-xs font-medium text-apple-green-700 sm:inline-flex'>
+                      View
+                      <ArrowUpRight className='h-3.5 w-3.5' />
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+          </Reveal>
         ))}
-      </ul>
+      </div>
 
       <ClassDetailModal
         cls={selectedClass}

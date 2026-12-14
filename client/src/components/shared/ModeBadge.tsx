@@ -1,8 +1,8 @@
 // components/shared/ModeBadge.tsx
 const modeStyles: Record<string, string> = {
-  synchronous: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  laboratory: 'bg-amber-50 text-amber-700 border-amber-200',
-  asynchronous: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  synchronous: 'bg-success-soft text-success border-success-border',
+  laboratory: 'bg-info-soft text-info border-info-border',
+  asynchronous: 'bg-warning-soft text-warning border-warning-border',
 };
 
 export function ModeBadge({
@@ -14,7 +14,7 @@ export function ModeBadge({
   const key = mode.toLowerCase();
   const className = modeStyles[key] || 'bg-surface-secondary text-text-tertiary border-border';
   return (
-    <span className={`rounded-full px-2 py-0.5 text-[9px] font-medium border ${className}`}>
+    <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide border ${className}`}>
       {mode.charAt(0).toUpperCase() + mode.slice(1)}
     </span>
   );

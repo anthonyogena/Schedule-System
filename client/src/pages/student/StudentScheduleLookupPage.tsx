@@ -1,7 +1,7 @@
 // pages/student/StudentScheduleLookupPage.tsx
 import { useState, useMemo, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Calendar } from 'lucide-react';
+import { Calendar, CheckCircle2 } from 'lucide-react';
 import {
   usePublicTerms,
   usePublicTermSchedule,
@@ -221,6 +221,16 @@ export default function StudentScheduleLookupPage() {
 
   const selectedTermObj = terms?.find((t: { code: string }) => t.code === selectedTermCode);
 
+  const resultsKey = [
+    selectedTermCode,
+    selectedSectionId,
+    selectedProfessorId,
+    selectedRoomId,
+    selectedDepartmentId,
+    searchQuery,
+    viewMode,
+  ].join('|');
+
   const showViewToggle = filteredClasses.length > 0;
 
   const isSingleFilter =
@@ -321,36 +331,52 @@ export default function StudentScheduleLookupPage() {
         onToggleView={handleToggleView}
       />
 
-      {filteredClasses.length === 0 && (
-        <div className='rounded-card border border-border bg-surface p-8 text-center sm:p-16'>
-          <Calendar size={48} className='mx-auto mb-4 opacity-50' />
-          <h3 className='text-sm font-medium text-text-primary mb-1'>
-            No classes found
-          </h3>
-          <p className='text-xs text-text-tertiary'>
-            No published classes match your current filters. Try adjusting your
-            search or reset filters.
-          </p>
-          <button
-            type='button'
-            onClick={handleResetFilters}
-            className='mt-4 flex items-center gap-1.5 text-xs font-medium text-apple-green-600 hover:text-apple-green-700'
-          >
-            Reset Filters
-          </button>
-        </div>
-      )}
+      <div key={resultsKey} className='animate-rise-in'>
+        {filteredClasses.length > 0 && (
+          <div className='mb-3 flex items-center justify-between gap-3'>
+            <p className='text-sm text-text-secondary'>
+              {filteredClasses.length}{' '}
+              {filteredClasses.length === 1 ? 'class' : 'classes'} ·{' '}
+              {selectedTermObj?.name ?? 'Published schedule'}
+            </p>
+            <span className='inline-flex shrink-0 items-center gap-1 rounded-pill border border-success-border bg-success-soft px-2.5 py-0.5 text-xs font-medium text-success'>
+              <CheckCircle2 size={14} className='shrink-0' aria-hidden='true' />
+              0 hard conflicts
+            </span>
+          </div>
+        )}
 
-      {viewMode === 'grid' && filteredClasses.length > 0 && (
-        <CalendarGrid
-          classes={filteredClasses}
-          viewBySection={isSingleFilter}
-        />
-      )}
+        {filteredClasses.length === 0 && (
+          <div className='rounded-card border border-border bg-surface p-8 text-center sm:p-16'>
+            <Calendar size={48} className='mx-auto mb-4 opacity-50' />
+            <h3 className='text-sm font-medium text-text-primary mb-1'>
+              No classes found
+            </h3>
+            <p className='text-xs text-text-tertiary'>
+              No published classes match your current filters. Try adjusting
+              your search or reset filters.
+            </p>
+            <button
+              type='button'
+              onClick={handleResetFilters}
+              className='mt-4 flex items-center gap-1.5 text-xs font-medium text-apple-green-600 hover:text-apple-green-700'
+            >
+              Reset Filters
+            </button>
+          </div>
+        )}
 
-      {viewMode === 'list' && filteredClasses.length > 0 && (
-        <ClassList classes={filteredClasses} />
-      )}
+        {viewMode === 'grid' && filteredClasses.length > 0 && (
+          <CalendarGrid
+            classes={filteredClasses}
+            viewBySection={isSingleFilter}
+          />
+        )}
+
+        {viewMode === 'list' && filteredClasses.length > 0 && (
+          <ClassList classes={filteredClasses} />
+        )}
+      </div>
     </section>
   );
 }

@@ -7,7 +7,7 @@ export default function StudentLayout() {
   return (
     <div className='min-h-screen bg-surface-secondary text-text-primary flex flex-col'>
       <header className='border-b border-border bg-surface/95 backdrop-blur-md sticky top-0 z-20'>
-        <div className='mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-6'>
+        <div className='mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6'>
           <div className='flex items-center gap-3 min-w-0'>
             <Link
               to='/'
@@ -29,10 +29,10 @@ export default function StudentLayout() {
             </div>
           </div>
 
-          <div className='flex items-center gap-4 text-xs font-medium'>
+          <div className='flex items-center gap-3 sm:gap-4 text-xs font-medium shrink-0'>
             <Link
               to='/guide'
-              className='text-text-secondary hover:text-text-primary transition-colors'
+              className='hidden sm:inline text-text-secondary hover:text-text-primary transition-colors'
             >
               User Guide
             </Link>
@@ -45,7 +45,7 @@ export default function StudentLayout() {
           </div>
         </div>
       </header>
-      <main className='mx-auto w-full max-w-7xl flex-1 px-6 py-6 md:py-8 animate-rise-in'>
+      <main className='mx-auto w-full max-w-7xl flex-1 px-4 sm:px-6 py-4 sm:py-6 md:py-8 animate-rise-in'>
         <Outlet />
       </main>
     </div>
