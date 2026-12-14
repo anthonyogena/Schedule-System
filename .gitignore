@@ -67,3 +67,8 @@ dist/
 opencode.local.json
 opencode.local.jsonc
 .venv-win/
+
+# Promo video build & dependencies
+promo-video/node_modules/
+promo-video/out/
+promo-video/public/captures/

@@ -1,0 +1,25 @@
+{
+  "name": "planora-promo-video",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "capture": "node capture.mjs",
+    "compositions": "remotion compositions",
+    "studio": "remotion studio",
+    "render": "remotion render PlanoraPromo out/planora-promo-1080p60.mp4 --codec=h264 --pixel-format=yuv420p"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.290",
+    "@remotion/google-fonts": "^4.0.290",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.290"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "playwright": "^1.51.1",
+    "typescript": "^5.7.3"
+  }
+}
