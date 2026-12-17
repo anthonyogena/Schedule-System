@@ -357,7 +357,7 @@ export default function Login() {
                 {[
                   {
                     role: 'Registrar',
-                    email: 'registrar@cvsu.edu.ph',
+                    email: 'registrar.demo@cvsu.edu.ph',
                     password: 'TestPass123!',
                   },
                   {
