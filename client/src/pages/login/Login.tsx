@@ -342,6 +342,56 @@ export default function Login() {
             </div>
           </Card>
           </Reveal>
+
+          {import.meta.env.VITE_DEMO_MODE === 'true' && !isResetMode && (
+            <Card className='mt-4 border-apple-green-200 bg-apple-green-50/50 p-4'>
+              <div className='mb-2.5 flex items-center justify-between gap-2'>
+                <span className='text-xs font-semibold uppercase tracking-wide text-apple-green-800'>
+                  Demo Accounts
+                </span>
+                <span className='text-xs text-text-tertiary'>
+                  Click a role to auto-fill
+                </span>
+              </div>
+              <div className='grid gap-2'>
+                {[
+                  {
+                    role: 'Registrar',
+                    email: 'registrar@cvsu.edu.ph',
+                    password: 'TestPass123!',
+                  },
+                  {
+                    role: 'Department Head (DCS)',
+                    email: 'roberto.mendoza@cvsu.edu.ph',
+                    password: '12345678',
+                  },
+                  {
+                    role: 'Professor (DCS)',
+                    email: 'anthony.reyes@cvsu.edu.ph',
+                    password: '12345678',
+                  },
+                ].map((account) => (
+                  <button
+                    key={account.role}
+                    type='button'
+                    onClick={() => {
+                      setEmail(account.email);
+                      setPassword(account.password);
+                      setError(null);
+                    }}
+                    className='flex items-center justify-between gap-3 rounded-control border border-apple-green-200 bg-surface px-3 py-2 text-left transition-colors hover:border-apple-green-600 hover:bg-apple-green-50'
+                  >
+                    <span className='text-xs font-semibold text-apple-green-800'>
+                      {account.role}
+                    </span>
+                    <span className='truncate text-xs text-text-secondary'>
+                      {account.email}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </Card>
+          )}
         </div>
       </main>
 
